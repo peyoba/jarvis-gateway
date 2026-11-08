@@ -96,6 +96,11 @@ class GatewayState:
             del self._recent_turns[12:]
             self._status_cache["ts"] = 0.0
 
+    @property
+    def turns(self) -> int:
+        with self._lock:
+            return self._stats["turns"]
+
     def get_lan_ip(self) -> str:
         now = time.time()
         if self._lan_ip_cache["ip"] and (now - self._lan_ip_cache["ts"] < 60):

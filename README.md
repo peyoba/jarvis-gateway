@@ -196,6 +196,16 @@ Any IoT device capable of making HTTP POST requests can interface with Jarvis Ga
 
 Response metadata also includes `kind`/`error`, `action_results` (success, error and return code), `polish` (requested/applied/reason), and `llm_usage` (calls, total_tokens, estimated, incomplete). These are additive fields; the length-prefixed JSON + 16 kHz PCM framing is unchanged.
 
+Board-only endpoints (open, polled by the Korvo-1 firmware):
+
+- `GET /idle`: short fields for the idle page: `now`, `date`, `weather`, `tokens`, `tokens_norm`, `turns`
+- `GET /screen`: URL of a picture to draw, empty when there is none. Saying 「画个用量图」 in dialog mode pushes a chart of today's tokens (needs Pillow: `pip install 'jarvis-gateway[screen]'`)
+- `GET /charts/<name>`: the board downloads that picture (baseline JPEG)
+- `GET /firmware/latest`, `GET /firmware/muse-gadget.bin`: board OTA. The version is read from the image itself; set the path with `board.firmware_bin` or `JARVIS_FIRMWARE_BIN`. Without an image both return 503
+- `POST /chat?note=1`: voice bean: the whole transcript is saved to `录音豆.md`, nothing is typed or answered
+
+In any mode, a sentence starting with 「记一下」/「帮我记下」 is saved to `语音速记.md`. Both files live in `board.notes_dir` (default `~/.jarvis/notes`, override with `JARVIS_NOTES_DIR`), grouped by day and only ever appended to.
+
 ---
 
 ## Requirements & Permissions

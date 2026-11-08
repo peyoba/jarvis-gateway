@@ -14,6 +14,9 @@ def isolated_test_environment(tmp_path_factory):
             patch.delenv(name, raising=False)
         # 长期记忆默认落在 ~/.jarvis/memory；测试期间改到临时目录，绝不污染真实记忆。
         patch.setenv("JARVIS_MEMORY_DIR", str(tmp_path_factory.mktemp("jarvis-memory")))
+        # 语音速记和录音豆同理，不写进用户真实的笔记目录。
+        patch.setenv("JARVIS_NOTES_DIR", str(tmp_path_factory.mktemp("jarvis-notes")))
+        patch.delenv("JARVIS_FIRMWARE_BIN", raising=False)
         patch.setattr(TokenService, "_worker", lambda self: None)
         patch.setattr(WeatherService, "_worker", lambda self: None)
         patch.setattr(GatewayState, "get_lan_ip", lambda self: "127.0.0.1")

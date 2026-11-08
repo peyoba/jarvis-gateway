@@ -82,6 +82,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "weather_city": "Beijing",
         "weather_label": "北京",
     },
+    "board": {
+        # 语音速记（「记一下……」）和录音豆（长录音）写到这个目录下的 Markdown 文件。
+        "notes_dir": "~/.jarvis/notes",
+        # 板子自动 OTA 用的固件镜像（muse-gadget.bin）；留空表示不下发固件。
+        "firmware_bin": "",
+    },
 }
 
 
@@ -174,6 +180,7 @@ def validate_config(cfg: Dict[str, Any]) -> None:
         ("whisper", ("cli_bin", "server_bin", "model", "language", "prompt")),
         ("tts", ("voice",)),
         ("data_service", ("opentoken_bin", "weather_city", "weather_label")),
+        ("board", ("notes_dir", "firmware_bin")),
     ):
         for key in keys:
             if not isinstance(cfg[section].get(key), str):

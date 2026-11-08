@@ -36,6 +36,8 @@ from jarvis_gateway.audio.converter import (
     wav_bytes_to_pcm16,
 )
 from jarvis_gateway.llm.client import LLMUsage
+from jarvis_gateway.services.firmware import BIN_URL as FIRMWARE_URL
+from jarvis_gateway.services.screen_push import idle_payload, wants_chart
 
 if TYPE_CHECKING:
     from jarvis_gateway.server.server import UnifiedGatewayServer
@@ -182,6 +184,26 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_file(self, path, content_type: str):
+        try:
+            with open(path, "rb") as fh:
+                size = os.fstat(fh.fileno()).st_size
+                self._send_stream(fh, size, content_type)
+        except OSError:
+            self._send_json({"error": "read failed"}, status=500)
+
+    def _send_stream(self, fh, size: int, content_type: str):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            for chunk in iter(lambda: fh.read(1 << 16), b""):
+                self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_OPTIONS(self):
         """Reject cross-origin preflight by default; the dashboard is same-origin."""
         self.send_response(204)
@@ -318,6 +340,48 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
                 status=405,
                 extra_headers={"Allow": "POST"},
             )
+            return
+
+        # 开发板待机页：时钟、天气、用量几个短字段，板子 20 秒问一次
+        if path == "/idle":
+            self._send_json(idle_payload(
+                server.token_service.get_snapshot(),
+                server.weather_service.get_snapshot(),
+                state.turns,
+            ))
+            return
+
+        # 开发板每 3 秒问一次有没有要显示的图；队列只有一格，空的时候回空 url
+        if path == "/screen":
+            item = server.screen.pop_image()
+            self._send_json({"url": item["url"], "row": item["row"]} if item else {"url": ""})
+            return
+
+        if path.startswith("/charts/"):
+            chart = server.screen.chart_file(path[len("/charts/"):])
+            if chart is None:
+                self._send_json({"error": "chart not found"}, status=404)
+                return
+            self._send_file(chart, "image/png" if chart.suffix.lower() == ".png" else "image/jpeg")
+            return
+
+        # 固件下发：板子先问版本，有新版本再整包取走
+        if path == "/firmware/latest":
+            info = server.firmware.latest()
+            if info:
+                self._send_json(info)
+            else:
+                self._send_json({"error": "no_firmware"}, status=503)
+            return
+
+        if path == FIRMWARE_URL:
+            try:
+                fh, size = server.firmware.open_stream()
+            except OSError:
+                self._send_json({"error": "no_firmware"}, status=503)
+                return
+            with fh:
+                self._send_stream(fh, size, "application/octet-stream")
             return
 
         # 5. Token & Weather data endpoints (merged from 8080 service)
@@ -625,11 +689,25 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
             self._send_turn("...", "我没有听清，请按住按键再试一次。", "", mode,
                             "miss", "not_recognized", True, t_req)
             return
+        # 录音豆：板子长按录的一整段，只存档，不打字、不回答。
+        if (qs.get("note", [""])[0] or "").lower() in ("1", "true", "yes"):
+            reply = server.notes.capture_bean(heard, audio_sec)
+            if reply:
+                self._send_turn(heard, reply, "", mode, "ok", "", True, t_req)
+            else:
+                self._send_turn(heard, "我没有听清，请按住按键再试一次。", "", mode,
+                                "miss", "not_recognized", True, t_req)
+            return
         self._process_turn(heard, mode, audio_sec, t_req)
 
     def _process_turn(self, heard, mode, audio_sec, t_req):
         server = self.gateway_server
         utterance, woke = strip_wake_word(heard)
+        # 语音速记：「记一下……」在任何模式下都直接记进笔记，不打字也不问模型。
+        note_reply = server.notes.capture_quick(utterance) if utterance else None
+        if note_reply:
+            self._send_turn(heard, note_reply, "", mode, "ok", "", True, t_req)
+            return
         # 必须有冒号，普通的“打字速度/整理资料”等口述不能变成命令。
         explicit = re.match(r"^(原字|直接打|打字|帮我润色|润色|整理|改写)[：:]\s*(.+)$", utterance, re.S)
         typed = ""
@@ -686,6 +764,15 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
                         target=server.memory.consolidate, kwargs={"force": True},
                         daemon=True, name="JarvisMemoryManual",
                     ).start()
+            elif wants_chart(utterance):
+                # 「画个用量图」：现场画 JPEG，板子轮询 /screen 取走后显示在屏幕中间
+                try:
+                    reply = server.screen.show_tokens(
+                        server.token_service.get_snapshot(), server.state.get_lan_ip(), server.port,
+                    )
+                except Exception:
+                    print("[!] 屏上推送失败", flush=True)
+                    reply, error = "图表没画出来，请检查网关是否装了 Pillow。", "screen_push_failed"
             elif plan is not None:
                 reply, action = plan
                 if action:

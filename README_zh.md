@@ -204,6 +204,16 @@ jarvis-gateway/
 - `POST /toggle-mode`：轮换模式
 - `GET /token-stats`、`GET /weather`：Token 与天气数据（默认合并到 `18888`）
 
+开发板专用（开放访问，供 Korvo-1 固件轮询）：
+
+- `GET /idle`：待机页的短字段 `now`、`date`、`weather`、`tokens`、`tokens_norm`、`turns`
+- `GET /screen`：待显示图片的地址，没有时 `url` 为空；对 Jarvis 说「画个用量图」会画一张今日 Token 图推上去（需 `pip install 'jarvis-gateway[screen]'` 安装 Pillow）
+- `GET /charts/<文件名>`：板子下载上面那张图（基线 JPEG）
+- `GET /firmware/latest`、`GET /firmware/muse-gadget.bin`：板子自动 OTA。版本号直接从镜像读取，镜像路径在 `board.firmware_bin` 或环境变量 `JARVIS_FIRMWARE_BIN` 里配置，留空则返回 503
+- `POST /chat?note=1`：录音豆，整段转写存进 `录音豆.md`，不打字也不回答
+
+任何模式下，以「记一下」「帮我记下」等开头的一句话会存进 `语音速记.md`。两个笔记文件都在 `board.notes_dir`（默认 `~/.jarvis/notes`，可用 `JARVIS_NOTES_DIR` 覆盖）下，按天分小节，只追加不改写。
+
 语音响应元数据新增 `kind`/`error`、`action_results`（成功状态、错误、退出码）、`polish`（请求/实际润色/原因）与 `llm_usage`（调用数、Token、估算/未知用量标记）。这些字段可按需读取，原有「长度前缀 JSON + 16 kHz PCM」协议保持兼容。
 
 ---

@@ -45,5 +45,9 @@
     "opentoken_bin": "opentoken",
     "weather_city": "Beijing",
     "weather_label": "北京"
+  },
+  "board": {
+    "notes_dir": "~/.jarvis/notes",
+    "firmware_bin": ""
   }
 }

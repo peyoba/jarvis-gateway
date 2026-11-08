@@ -34,6 +34,9 @@ dependencies = [
 serial = [
     "pyserial>=3.5",
 ]
+screen = [
+    "pillow>=9.2",
+]
 dev = [
     "pytest>=7.0.0",
     "ruff>=0.1.0",

@@ -24,7 +24,10 @@ from jarvis_gateway.memory import Memory
 from jarvis_gateway.server.board import BoardLink
 from jarvis_gateway.server.handler import JarvisHTTPHandler
 from jarvis_gateway.server.service import ServiceControl
+from jarvis_gateway.services.firmware import FirmwareStore
+from jarvis_gateway.services.screen_push import ScreenPush
 from jarvis_gateway.services.token_service import TokenService
+from jarvis_gateway.services.voice_notes import VoiceNotes
 from jarvis_gateway.services.weather_service import WeatherService
 from jarvis_gateway.state import GatewayState
 from jarvis_gateway.tts.mac_say import MacSayTTS
@@ -185,6 +188,16 @@ class UnifiedGatewayServer:
         self.weather_service = WeatherService(
             city=ds_cfg.get("weather_city", "Beijing"),
             city_label=ds_cfg.get("weather_label", "北京"),
+        )
+
+        # 开发板专用：屏上推图、OTA 固件下发、语音速记与录音豆
+        board_cfg = config.get("board", {}) or {}
+        self.screen = ScreenPush(self.run_dir / "charts")
+        self.firmware = FirmwareStore(
+            os.environ.get("JARVIS_FIRMWARE_BIN") or board_cfg.get("firmware_bin", "")
+        )
+        self.notes = VoiceNotes(
+            os.environ.get("JARVIS_NOTES_DIR") or board_cfg.get("notes_dir") or "~/.jarvis/notes"
         )
 
         # Servers
