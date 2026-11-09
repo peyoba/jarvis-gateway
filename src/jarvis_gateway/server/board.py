@@ -1,6 +1,7 @@
 """开发板地址联动。
 
-把网关所在 Mac 的局域网地址通过 USB 串口写进开发板（`>hatch.host=<ip>`）。
+把网关所在 Mac 的局域网地址通过 USB 串口写进开发板（`>hatch.host=<ip>`）；
+网关配了访问令牌时一并写入（`>hatch.token=<token>`），固件发 /chat 和改模式时带上它。
 Web 控制台的「开发板地址」面板直接调用这里，不必再开一个独立 App。
 
 串口打开会让板子复位、约 7 秒后重新联网，所以写入放在后台线程里，
@@ -30,9 +31,11 @@ class BoardLink:
         push: Optional[Callable[..., tuple]] = None,
         lan_ip: Optional[Callable[[], str]] = None,
         find_port: Optional[Callable[[], Optional[str]]] = None,
+        token: str = "",
     ):
         self.run_dir = run_dir
-        self._push = push or ip_sync.push_host
+        self._push = push or ip_sync.push_settings
+        self._token = token or ""
         self._lan_ip = lan_ip or ip_sync.lan_ip
         self._find_port = find_port or ip_sync.find_serial_port
         self._thread: Optional[threading.Thread] = None
@@ -60,8 +63,16 @@ class BoardLink:
             "board_host": applied,
             "serial_port": port,
             "busy": busy,
+            "token": self._token_state(),
             "last": dict(self._last),
         }
+
+    def _token_state(self) -> str:
+        """none＝网关没配令牌；synced＝板子上就是当前令牌；pending＝还没写进板子。"""
+        if not self._token:
+            return "none"
+        current = ip_sync.token_fingerprint(self._token)
+        return "synced" if ip_sync.read_applied_token(self.run_dir) == current else "pending"
 
     # ------------------------------------------------------------------ #
     # 触发写入
@@ -82,7 +93,7 @@ class BoardLink:
                 "detail": "不是合法的 IPv4 地址：%s" % (target or "(空)"),
             }
 
-        if not manual and ip_sync.read_applied(self.run_dir) == target:
+        if not manual and ip_sync.read_applied(self.run_dir) == target and self._token_state() != "pending":
             self._last = {
                 "ok": True,
                 "host": target,
@@ -109,12 +120,14 @@ class BoardLink:
     def _run(self, target: str) -> None:
         started = time.time()
         try:
-            ok, detail, port = self._push(target)
+            ok, detail, port = self._push(target, token=self._token)
         except Exception as exc:  # 串口层任何异常都只记结果，不让线程裸崩
             ok, detail, port = False, "串口写入异常：%s" % exc, None
         if ok:
             try:
                 ip_sync.write_applied(target, self.run_dir)
+                if self._token:
+                    ip_sync.write_applied_token(ip_sync.token_fingerprint(self._token), self.run_dir)
             except OSError as exc:
                 ok, detail = False, "地址写进板子了，但状态文件保存失败：%s" % exc
         self._last = {

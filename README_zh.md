@@ -86,7 +86,7 @@ export JARVIS_AUTH_TOKEN="$(openssl rand -hex 24)"
 
 `gateway.auth_token` 的 `${VAR}` 占位符在启动时从环境变量展开，密钥无需提交到仓库；如果引用的令牌变量缺失或为空，启动会失败，不会静默关闭鉴权。非空的 `JARVIS_AUTH_TOKEN` 环境变量会覆盖配置文件中的 `auth_token`；使用 launchd/Finder 时必须单独配置它的环境。令牌应使用不含空白的随机可见 ASCII 字符；非回环监听未配置令牌会拒绝启动。
 
-开启后，客户端写请求与完整 `/status` 需带 `Authorization: Bearer <token>` 或 `X-Jarvis-Token: <token>`。**现有 ESP32 固件不会自动携带该请求头**，启用鉴权前请先更新固件。`/ping`、不含最近文本的 `/status?summary=1` 和 `/mode?simple=1` 保持开放供板子/App 做健康检查；完整 `/status` 因包含最近听写内容，配置令牌后需要鉴权。
+开启后，客户端写请求与完整 `/status` 需带 `Authorization: Bearer <token>` 或 `X-Jarvis-Token: <token>`。**2026-11-09 之后编译的 Korvo-1 固件会带上这个请求头**：令牌存在板子的 NVS 里，在控制台点「同步到开发板」时和地址一起写入。更早的固件不带，启用鉴权前请先更新固件。`/ping`、不含最近文本的 `/status?summary=1` 和 `/mode?simple=1` 保持开放供板子/App 做健康检查；完整 `/status` 因包含最近听写内容，配置令牌后需要鉴权。
 
 模式切换使用 POST；旧 GET 写接口返回 405，仍使用旧接口的固件需要同步修改。并行音频请求返回 429，不再乱序上屏。网页单次录音最多 60 秒，上传请求体最多 8 MiB、解码后最多 120 秒。
 

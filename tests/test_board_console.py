@@ -31,9 +31,11 @@ class _Recorder:
     def __init__(self, ok=True, detail="cmd hatch.host -> ok", delay=0.0):
         self.ok, self.detail, self.delay = ok, detail, delay
         self.calls = []
+        self.tokens = []
 
-    def __call__(self, ip, port=None, wait=4.0):
+    def __call__(self, ip, token="", port=None, wait=4.0):
         self.calls.append(ip)
+        self.tokens.append(token)
         if self.delay:
             time.sleep(self.delay)
         return self.ok, self.detail, "/dev/tty.usbmodem-test"

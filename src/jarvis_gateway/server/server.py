@@ -134,7 +134,7 @@ class UnifiedGatewayServer:
 
         # 开发板地址联动：Web 控制台在此触发串口写入，不需要单独的菜单栏 App
         self.run_dir = Path(project_root or ip_sync.ROOT) / "run"
-        self.board = BoardLink(run_dir=self.run_dir)
+        self.board = BoardLink(run_dir=self.run_dir, token=self.auth_token)
 
         # 服务控制：控制台上就能启动/停止/重启、开关登录自启、看日志尾巴。
         self.service = ServiceControl(project_root or ip_sync.ROOT)

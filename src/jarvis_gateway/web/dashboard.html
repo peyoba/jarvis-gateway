@@ -415,7 +415,7 @@
         </div>
         <div class="node r">
           <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></div>
-          <div><span>板子已写入</span><strong id="board-written">—</strong><small>最近一次 <b id="board-last">—</b></small></div>
+          <div><span>板子已写入</span><strong id="board-written">—</strong><small>最近一次 <b id="board-last">—</b> · 令牌 <b id="board-token">—</b></small></div>
         </div>
       </div>
       <div class="field">
@@ -670,11 +670,12 @@
     $("board-lan").textContent = b.lan_ip || "—";
     $("board-written").textContent = b.board_host || "未写入";
     $("board-port").textContent = b.serial_port || "未找到串口";
+    $("board-token").textContent = ({none: "未启用", synced: "已写入", pending: "待写入"})[b.token] || "—";
     // 链路中间的同步状态：板子写入的地址是否等于 Mac 当前地址
     var sp = $("board-sync-pill");
     if (!b.board_host){
       sp.textContent = "未写入"; sp.className = "st";
-    } else if (b.lan_ip && b.board_host === b.lan_ip){
+    } else if (b.lan_ip && b.board_host === b.lan_ip && b.token !== "pending"){
       sp.textContent = "已同步"; sp.className = "st ok";
     } else {
       sp.textContent = "待同步"; sp.className = "st warn";

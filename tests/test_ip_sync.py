@@ -15,6 +15,7 @@ class FakeSerial:
 
     instances = []
     reply = b"cmd hatch.host=192.168.0.102 -> ok\r\n"
+    token_reply = b"cmd hatch.token -> ok\r\n"
     raise_on_kwargs = False
 
     def __init__(self, port, baud, timeout=0.2, dtr=True, rts=True):
@@ -34,7 +35,7 @@ class FakeSerial:
 
     def write(self, data):
         self.written += data
-        self._buffer = FakeSerial.reply
+        self._buffer = FakeSerial.token_reply if data.startswith(b">hatch.token") else FakeSerial.reply
 
     def flush(self):
         pass
@@ -51,6 +52,7 @@ class FakeSerial:
 def fake_serial(monkeypatch):
     FakeSerial.instances = []
     FakeSerial.reply = b"cmd hatch.host=192.168.0.102 -> ok\r\n"
+    FakeSerial.token_reply = b"cmd hatch.token -> ok\r\n"
     FakeSerial.raise_on_kwargs = False
     monkeypatch.setitem(sys.modules, "serial", types.SimpleNamespace(Serial=FakeSerial))
     monkeypatch.setattr(ip_sync, "find_serial_port", lambda: "/dev/cu.usbserial-test")
@@ -65,6 +67,60 @@ def test_push_host_reports_success_and_command(fake_serial):
     assert "hatch.host" in detail
     assert fake_serial.instances[0].written == b">hatch.host=192.168.0.102\n"
     assert fake_serial.instances[0].closed is True
+
+
+def test_push_settings_writes_host_then_token_in_one_session(fake_serial):
+    ok, detail, _port = ip_sync.push_settings("192.168.0.102", token="s3cret-token", wait=0.5)
+
+    assert ok is True
+    assert len(fake_serial.instances) == 1  # 打开串口会复位板子，只开一次
+    assert fake_serial.instances[0].written == b">hatch.host=192.168.0.102\n>hatch.token=s3cret-token\n"
+    assert "访问令牌已写入" in detail
+    assert "s3cret-token" not in detail
+
+
+def test_push_settings_reports_rejected_token(fake_serial):
+    fake_serial.token_reply = b"cmd hatch.token -> error: token too long\r\n"
+
+    ok, detail, _port = ip_sync.push_settings("192.168.0.102", token="s3cret-token", wait=0.5)
+
+    assert ok is False
+    assert "访问令牌没写进去" in detail
+
+
+def test_push_settings_skips_token_when_host_fails(fake_serial):
+    fake_serial.reply = b"ERR unknown command\r\n"
+
+    ok, _detail, _port = ip_sync.push_settings("192.168.0.102", token="s3cret-token", wait=0.2)
+
+    assert ok is False
+    assert b"s3cret-token" not in fake_serial.instances[0].written
+
+
+def test_push_settings_never_leaks_token_from_echo(fake_serial):
+    fake_serial.reply = b"cmd hatch.host=s3cret-token -> ok\r\n"
+
+    _ok, detail, _port = ip_sync.push_settings("192.168.0.102", token="s3cret-token", wait=0.5)
+
+    assert "s3cret-token" not in detail
+
+
+def test_push_settings_waits_for_a_complete_line(fake_serial):
+    fake_serial.reply = b"cmd hatch.host=192.168.0.102 -> o"  # 没收完的半行
+
+    ok, _detail, _port = ip_sync.push_settings("192.168.0.102", wait=0.2)
+
+    assert ok is False
+
+
+def test_token_fingerprint_hides_the_token(tmp_path):
+    fingerprint = ip_sync.token_fingerprint("s3cret-token")
+
+    assert ip_sync.token_fingerprint("") == ""
+    assert len(fingerprint) == 16
+    ip_sync.write_applied_token(fingerprint, tmp_path)
+    assert ip_sync.read_applied_token(tmp_path) == fingerprint
+    assert "s3cret-token" not in (tmp_path / ip_sync.TOKEN_STATE_NAME).read_text(encoding="utf-8")
 
 
 def test_push_host_falls_back_when_kwargs_unsupported(fake_serial):

@@ -11,12 +11,14 @@ cmd hatch.host=... -> ok 即视为写入成功。串口只在本机地址和「�
 对外能力：
   * lan_ip()            取默认路由出口的本机 IPv4 地址
   * push_host()         一次性把地址写进板子
+  * push_settings()     地址和访问令牌（hatch.token）在同一次串口会话里写进板子
   * needs_push()        判断板子上的地址是否需要更新
   * python -m jarvis_gateway.ip_sync guard   常驻守护，地址一变就写回板子
 """
 
 import argparse
 import glob
+import hashlib
 import json
 import socket
 import subprocess
@@ -33,6 +35,7 @@ PORT_PATTERNS = (
 )
 BAUD = 115200
 STATE_NAME = "gateway_ip.txt"
+TOKEN_STATE_NAME = "board_token.txt"
 LOCK_NAME = "ip_guard.lock"
 DEFAULT_INTERVAL = 10
 
@@ -93,8 +96,30 @@ def _open_serial(port: str):
         return handle
 
 
-def push_host(ip: str, port: Optional[str] = None, wait: float = 4.0) -> Tuple[bool, str, Optional[str]]:
-    """把网关地址写进开发板，返回 (是否成功, 说明, 串口)。"""
+def _send_line(handle, command: str, marker: bytes, wait: float) -> Tuple[bool, bytes]:
+    """发一条 setup 命令，等板子回显 ``cmd <名字>... -> 结果`` 那一行，返回 (是否 ok, 读到的内容)。"""
+    handle.write((">%s\n" % command).encode())
+    handle.flush()
+    buf = b""
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        chunk = handle.read(4096)
+        if not chunk:
+            continue
+        buf += chunk
+        for line in buf.split(b"\n")[:-1]:  # 只看收完整的行，半截的 "-> o" 不算失败
+            if marker in line and b"->" in line:
+                return b"-> ok" in line, buf
+    return False, buf
+
+
+def push_settings(ip: str, token: str = "", port: Optional[str] = None,
+                  wait: float = 4.0) -> Tuple[bool, str, Optional[str]]:
+    """把网关地址和访问令牌写进开发板，返回 (是否成功, 说明, 串口)。
+
+    令牌为空时只写地址。两项在同一次串口会话里写，免得板子多复位一次；
+    返回的说明文字会进日志和控制台，所以绝不能出现令牌本身。
+    """
     target = port or find_serial_port()
     if not target:
         return False, "未找到串口：开发板没有插在这台 Mac 上", None
@@ -106,22 +131,17 @@ def push_host(ip: str, port: Optional[str] = None, wait: float = 4.0) -> Tuple[b
         return False, "打开串口失败: %s" % exc, target
 
     buf = b""
+    host_ok = token_ok = False
     try:
         time.sleep(0.3)
         try:
             handle.reset_input_buffer()
         except Exception:
             pass
-        handle.write((">hatch.host=%s\n" % ip).encode())
-        handle.flush()
-        deadline = time.time() + wait
-        while time.time() < deadline:
-            chunk = handle.read(4096)
-            if not chunk:
-                continue
-            buf += chunk
-            if b"cmd hatch.host" in buf and b"-> ok" in buf:
-                break
+        host_ok, buf = _send_line(handle, "hatch.host=%s" % ip, b"cmd hatch.host", wait)
+        if host_ok and token:
+            token_ok, more = _send_line(handle, "hatch.token=%s" % token, b"cmd hatch.token", wait)
+            buf += more
     finally:
         try:
             handle.close()
@@ -129,10 +149,18 @@ def push_host(ip: str, port: Optional[str] = None, wait: float = 4.0) -> Tuple[b
             pass
 
     text = buf.decode("utf-8", "replace")
-    ok = "cmd hatch.host" in text and "-> ok" in text
+    if token:
+        text = text.replace(token, "***")  # 控制台可能回显输入
     tail = [line for line in text.splitlines() if "hatch.host" in line]
     detail = "；".join(tail) or text[-300:].strip() or "无回显"
-    return ok, detail, target
+    if token and host_ok:
+        detail += "；访问令牌已写入" if token_ok else "；访问令牌没写进去"
+    return host_ok and (token_ok or not token), detail, target
+
+
+def push_host(ip: str, port: Optional[str] = None, wait: float = 4.0) -> Tuple[bool, str, Optional[str]]:
+    """只写网关地址（IP 守护和命令行用；令牌不随地址变化，留在板子的 NVS 里）。"""
+    return push_settings(ip, "", port, wait)
 
 
 # --------------------------------------------------------------------------- #
@@ -159,6 +187,25 @@ def write_applied(ip: str, run_dir: Optional[Path] = None) -> None:
 
 def needs_push(ip: str, run_dir: Optional[Path] = None) -> bool:
     return bool(ip) and ip != read_applied(run_dir)
+
+
+def token_fingerprint(token: str) -> str:
+    """令牌的短指纹，只用来判断板子上的是不是当前令牌，磁盘上不留令牌本身。"""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16] if token else ""
+
+
+def read_applied_token(run_dir: Optional[Path] = None) -> str:
+    base = Path(run_dir) if run_dir else ROOT / "run"
+    try:
+        return (base / TOKEN_STATE_NAME).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def write_applied_token(fingerprint: str, run_dir: Optional[Path] = None) -> None:
+    base = Path(run_dir) if run_dir else ROOT / "run"
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (base / TOKEN_STATE_NAME).write_text(fingerprint + "\n", encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- #

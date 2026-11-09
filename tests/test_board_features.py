@@ -10,8 +10,10 @@ import threading
 
 import pytest
 
+from jarvis_gateway import ip_sync
 from jarvis_gateway.actions.injector import CursorInjector
 from jarvis_gateway.config import DEFAULT_CONFIG, ConfigError, validate_config
+from jarvis_gateway.server.board import BoardLink
 from jarvis_gateway.server.server import UnifiedGatewayServer
 from jarvis_gateway.services.firmware import APP_DESC_MAGIC, BIN_URL, FirmwareStore
 from jarvis_gateway.services.screen_push import ScreenPush, idle_payload, wants_chart, weather_brief
@@ -164,6 +166,84 @@ def test_config_rejects_non_string_board_fields():
     cfg["board"]["firmware_bin"] = None
     with pytest.raises(ConfigError, match="board.firmware_bin"):
         validate_config(cfg)
+
+
+# ---------- 写开发板地址时一并写访问令牌 ----------
+
+class _Push:
+    def __init__(self, ok=True):
+        self.ok = ok
+        self.calls = []
+
+    def __call__(self, ip, token="", port=None, wait=4.0):
+        self.calls.append((ip, token))
+        return self.ok, "cmd hatch.host -> ok", "/dev/x"
+
+
+def _link(tmp_path, push, token=TOKEN):
+    return BoardLink(run_dir=tmp_path, push=push, lan_ip=lambda: "10.0.0.7",
+                     find_port=lambda: "/dev/x", token=token)
+
+
+def test_sync_writes_token_and_records_only_a_fingerprint(tmp_path):
+    push = _Push()
+    link = _link(tmp_path, push)
+    assert link.snapshot()["token"] == "pending"
+
+    assert link.sync("")["started"] is True
+    link.wait(2)
+
+    assert push.calls == [("10.0.0.7", TOKEN)]
+    assert link.snapshot()["token"] == "synced"
+    stored = "".join(p.read_text(encoding="utf-8") for p in tmp_path.iterdir())
+    assert TOKEN not in stored
+
+
+def test_new_token_is_written_even_when_address_is_unchanged(tmp_path):
+    ip_sync.write_applied("10.0.0.7", tmp_path)
+    push = _Push()
+    link = _link(tmp_path, push)
+
+    assert link.sync("")["started"] is True  # 地址没变，但令牌还没写过
+    link.wait(2)
+    assert push.calls == [("10.0.0.7", TOKEN)]
+
+
+def test_sync_is_skipped_once_address_and_token_are_current(tmp_path):
+    ip_sync.write_applied("10.0.0.7", tmp_path)
+    ip_sync.write_applied_token(ip_sync.token_fingerprint(TOKEN), tmp_path)
+    push = _Push()
+    link = _link(tmp_path, push)
+
+    assert link.sync("")["skipped"] is True
+    assert push.calls == []
+
+
+def test_changed_token_goes_back_to_pending(tmp_path):
+    ip_sync.write_applied_token(ip_sync.token_fingerprint("old-token"), tmp_path)
+    assert _link(tmp_path, _Push()).snapshot()["token"] == "pending"
+
+
+def test_failed_sync_does_not_record_the_token(tmp_path):
+    link = _link(tmp_path, _Push(ok=False))
+    link.sync("")
+    link.wait(2)
+    assert link.snapshot()["token"] == "pending"
+
+
+def test_gateway_without_token_writes_only_the_address(tmp_path):
+    push = _Push()
+    link = _link(tmp_path, push, token="")
+    assert link.snapshot()["token"] == "none"
+
+    link.sync("")
+    link.wait(2)
+    assert push.calls == [("10.0.0.7", "")]
+    assert not (tmp_path / ip_sync.TOKEN_STATE_NAME).exists()
+
+
+def test_server_passes_its_auth_token_to_the_board_link(gateway):
+    assert gateway.board._token == TOKEN
 
 
 # ---------- 走真实的 HTTP 处理器（socketpair，不监听端口） ----------
