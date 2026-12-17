@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>参数设置 · Aistone 网关</title>
+<link rel="icon" href="data:,">
+<style>
+  :root{--bg:#f7f3ec;--card:#fffdfa;--text:#2a2118;--muted:#6b5c48;--line:#e5d9ca;--accent:#b5390a;--ok:#0f766e;--bad:#b91c1c}
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;background:radial-gradient(ellipse at top left,#f9e7d5,transparent 55%),var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+  .wrap{max-width:900px;margin:auto;padding:24px 20px 48px}
+  header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:20px}
+  h1{margin:0;font-size:30px;line-height:1.25}
+  h2{margin:0 0 4px;font-size:20px}
+  p{margin:6px 0}
+  .brand,.record-settings-help{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+  .brand{font-weight:700;letter-spacing:.06em}
+  nav,.ctl-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  nav{margin-bottom:18px}
+  .card{margin-bottom:16px;padding:22px;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 32px -25px #5c412b70;scroll-margin-top:12px}
+  form{margin-top:14px}
+  fieldset{min-width:0;border:0;padding:0;margin:0 0 16px}
+  fieldset fieldset{border-top:1px solid var(--line);padding-top:10px;margin:18px 0 0}
+  legend{padding:0 8px 0 0;font-size:14px;font-weight:700}
+  .record-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+  .record-settings-grid--modes{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .record-settings-options{display:flex;gap:8px 20px;flex-wrap:wrap;margin:4px 0 12px}
+  .record-settings-field{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--muted);font-size:13px}
+  .record-settings-field--wide{grid-column:1/-1}
+  .record-settings-field input:not([type="checkbox"]),.record-settings-field select{width:100%;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:white;color:var(--text);font:inherit}
+  .record-settings-check{display:flex;align-items:flex-start;gap:7px;min-width:0;color:var(--text);font-size:13px;cursor:pointer}
+  .record-settings-check input{flex:0 0 auto;inline-size:16px;block-size:16px;margin:2px 0 0;accent-color:var(--accent)}
+  .record-settings-key-meta{display:flex;align-items:flex-start;justify-content:space-between;gap:4px 16px;flex-wrap:wrap}
+  .record-settings-paths{display:grid;gap:10px;margin-bottom:8px}
+  .record-settings-paths .record-settings-field{display:grid;grid-template-columns:7em minmax(0,1fr);align-items:center;gap:8px}
+  .record-settings-path-control{display:flex;align-items:center;gap:8px;min-width:0}
+  .record-settings-path-control input{flex:1}
+  .record-settings-path-control button{flex:none;white-space:nowrap}
+  .credential-field{max-width:470px;margin-bottom:10px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:#fffaf3;color:var(--text);text-decoration:none;font:inherit;font-size:13px;font-weight:600;line-height:1.4;cursor:pointer}
+  .btn:hover:not(:disabled){border-color:var(--accent)}
+  .btn.primary{background:var(--accent);color:white;border-color:var(--accent)}
+  :disabled{opacity:.6;cursor:default}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+  .record-settings-status{margin:10px 0 0;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+  .record-settings-status.bad{color:var(--bad)}
+  .record-settings-status.ok{color:var(--ok)}
+  .record-settings-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+  .record-settings-footer .record-settings-status{margin:0;flex:1 1 250px}
+  @media(max-width:640px){
+    .record-settings-grid,.record-settings-paths .record-settings-field{grid-template-columns:minmax(0,1fr)}
+    .record-settings-paths .record-settings-field{gap:4px}
+  }
+  .directory-picker{width:min(560px,calc(100% - 24px));max-height:85vh;padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--text)}
+  .directory-picker::backdrop{background:#2a211870}
+  .directory-picker-path{margin:12px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:13px;overflow-wrap:anywhere}
+  .directory-picker-list{display:grid;gap:4px;max-height: min(36vh, 290px);overflow:auto;margin:8px 0}
+  .directory-picker-list .btn{justify-content:space-between;text-align:left;overflow-wrap:anywhere}
+  .directory-picker-list .btn::after{content:"›";margin-left:12px;color:var(--muted)}
+  .directory-picker-actions{justify-content:flex-end;margin-top:14px}
+  @media(max-width:500px){.wrap{padding:16px 12px 32px}.card{padding:16px}h1{font-size:24px}}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <div><p class="brand">Aistone Gateway</p><h1>参数设置</h1></div>
+    <a class="btn" href="/">返回控制台</a>
+  </header>
+  <nav aria-label="设置分类">
+    <a class="btn" href="#access-token">访问令牌</a>
+    <a class="btn" href="#weather-settings">天气</a>
+    <a class="btn" href="#record-settings">录音处理</a>
+  </nav>
+
+  <section class="card" id="access-token" aria-labelledby="token-heading">
+    <h2 id="token-heading">访问令牌</h2>
+    <p class="record-settings-help">填写网关配置中的访问令牌。验证后只保存在当前浏览器，不会改动服务器配置。</p>
+    <form id="token-form" autocomplete="off">
+      <label class="record-settings-field credential-field" for="auth-token">网关令牌
+        <input id="auth-token" type="password" placeholder="粘贴访问令牌" autocomplete="new-password" spellcheck="false" required>
+      </label>
+      <div class="ctl-row">
+        <button id="save-token" class="btn primary" type="submit">验证并保存</button>
+        <button id="clear-token" class="btn" type="button" hidden>清除本机令牌</button>
+      </div>
+    </form>
+    <p id="token-status" class="record-settings-status" role="status">尚未读取本机令牌状态。</p>
+  </section>
+
+  <section class="card" id="weather-settings" aria-labelledby="weather-settings-heading">
+    <h2 id="weather-settings-heading">天气设置</h2>
+    <p class="record-settings-help" id="weather-settings-info">和风天气 · 仅 Mac 本机可修改</p>
+    <form id="weather-settings-form" autocomplete="off" hidden>
+      <label class="record-settings-field credential-field" for="weather-api-key">和风天气 API Key
+        <input id="weather-api-key" type="password" placeholder="粘贴 API Key（不是项目 ID）" maxlength="256" autocomplete="new-password" spellcheck="false" required disabled>
+      </label>
+      <button class="btn primary" type="submit" id="weather-settings-save" disabled>验证并启用</button>
+    </form>
+    <button class="btn" type="button" id="weather-settings-reload" hidden>重新读取天气设置</button>
+    <p id="weather-settings-status" class="record-settings-status" role="status">只能在 Mac 上用 <a href="http://127.0.0.1:18888/settings#weather-settings">本机地址</a> 打开此设置（自定义端口请使用实际端口）。</p>
+  </section>
+
+  <section class="card record-settings" id="record-settings" aria-labelledby="record-settings-heading">
+    <h2 id="record-settings-heading">转写与纪要设置</h2>
+    <p class="record-settings-help" id="record-settings-help">关闭转写时只归档音频；纪要需先启用转写。保存不会调用模型或自动重试旧录音。</p>
+    <form id="record-settings-form" aria-labelledby="record-settings-heading" aria-describedby="record-settings-help">
+      <fieldset id="record-settings-fields" disabled>
+        <legend>处理方式</legend>
+        <div class="record-settings-options">
+          <label class="record-settings-check" for="record-settings-transcription"><input type="checkbox" id="record-settings-transcription">启用转写</label>
+          <label class="record-settings-check" for="record-settings-summary"><input type="checkbox" id="record-settings-summary">启用纪要（需先启用转写）</label>
+        </div>
+        <div class="record-settings-grid record-settings-grid--modes">
+          <label class="record-settings-field" for="record-settings-asr-mode">转写方式
+            <select id="record-settings-asr-mode"><option value="whisper">本地 Whisper（现有服务）</option><option value="api">OpenAI 兼容 ASR API</option></select>
+          </label>
+          <label class="record-settings-field" for="record-settings-language">转写语言（留空自动识别）
+            <input type="text" id="record-settings-language" placeholder="例如 zh、en" autocomplete="off">
+          </label>
+          <label class="record-settings-field" for="record-settings-summary-mode">纪要方式
+            <select id="record-settings-summary-mode"><option value="hermes">Hermes（已安装的模型与认证）</option><option value="api">OpenAI 兼容纪要 API</option></select>
+          </label>
+        </div>
+        <p class="record-settings-help">使用外部服务时，音频或转写可能发送给服务商。密钥不回显；同一服务留空保留，更换服务须重新填写或勾选清除旧密钥。</p>
+        <fieldset id="record-settings-asr-api" hidden disabled>
+          <legend>ASR API</legend>
+          <div class="record-settings-grid">
+            <label class="record-settings-field record-settings-field--wide" for="record-settings-asr-url">ASR API 基础 URL
+              <input type="url" id="record-settings-asr-url" placeholder="https://api.example.com/v1" autocomplete="off">
+            </label>
+            <label class="record-settings-field" for="record-settings-asr-model">ASR 模型
+              <input type="text" id="record-settings-asr-model" placeholder="例如 whisper-1" autocomplete="off">
+            </label>
+            <label class="record-settings-field" for="record-settings-asr-timeout">ASR 超时（秒，1–3600）
+              <input type="number" id="record-settings-asr-timeout" min="1" max="3600" step="1" required>
+            </label>
+            <div class="record-settings-field record-settings-field--wide">
+              <label for="record-settings-asr-key">ASR API 密钥</label>
+              <input type="password" id="record-settings-asr-key" autocomplete="new-password" aria-describedby="record-settings-asr-key-state">
+              <div class="record-settings-key-meta">
+                <span id="record-settings-asr-key-state">密钥状态待读取</span>
+                <label class="record-settings-check" for="record-settings-asr-clear"><input type="checkbox" id="record-settings-asr-clear">清除已保存的 ASR 密钥</label>
+              </div>
+            </div>
+          </div>
+        </fieldset>
+        <fieldset id="record-settings-summary-api" hidden disabled>
+          <legend>纪要 API</legend>
+          <div class="record-settings-grid">
+            <label class="record-settings-field record-settings-field--wide" for="record-settings-summary-url">纪要 API 基础 URL
+              <input type="url" id="record-settings-summary-url" placeholder="https://api.example.com/v1" autocomplete="off">
+            </label>
+            <label class="record-settings-field" for="record-settings-summary-model">纪要模型
+              <input type="text" id="record-settings-summary-model" placeholder="服务商的模型名称" autocomplete="off">
+            </label>
+            <label class="record-settings-field" for="record-settings-summary-timeout">纪要超时（秒，1–3600）
+              <input type="number" id="record-settings-summary-timeout" min="1" max="3600" step="1" required>
+            </label>
+            <div class="record-settings-field record-settings-field--wide">
+              <label for="record-settings-summary-key">纪要 API 密钥</label>
+              <input type="password" id="record-settings-summary-key" autocomplete="new-password" aria-describedby="record-settings-summary-key-state">
+              <div class="record-settings-key-meta">
+                <span id="record-settings-summary-key-state">密钥状态待读取</span>
+                <label class="record-settings-check" for="record-settings-summary-clear"><input type="checkbox" id="record-settings-summary-clear">清除已保存的纪要密钥</label>
+              </div>
+            </div>
+          </div>
+        </fieldset>
+        <fieldset id="record-settings-hermes" hidden disabled>
+          <legend>Hermes</legend>
+          <p class="record-settings-help">沿用本机 Hermes 模型与认证；工具已禁用，仅输出文本。</p>
+          <div class="record-settings-grid">
+            <label class="record-settings-field" for="record-settings-hermes-model">Hermes 模型（可选）
+              <input type="text" id="record-settings-hermes-model" placeholder="留空使用已安装的默认模型" autocomplete="off">
+            </label>
+            <label class="record-settings-field" for="record-settings-hermes-timeout">Hermes 超时（秒，可选，1–3600）
+              <input type="number" id="record-settings-hermes-timeout" min="1" max="3600" step="1" placeholder="留空保留当前超时">
+            </label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>归档目录</legend>
+          <div class="record-settings-paths">
+            <div class="record-settings-field">
+              <label for="record-settings-recordings-dir">音频根目录</label>
+              <div class="record-settings-path-control">
+                <input type="text" id="record-settings-recordings-dir" required pattern="\/.*" placeholder="/绝对路径/recordings" aria-describedby="record-settings-path-help" autocomplete="off">
+                <button id="record-settings-recordings-choose" class="btn" type="button" aria-label="选择音频根目录" hidden>选择文件夹</button>
+              </div>
+            </div>
+            <div class="record-settings-field">
+              <label for="record-settings-transcripts-dir">逐字稿目录</label>
+              <div class="record-settings-path-control">
+                <input type="text" id="record-settings-transcripts-dir" required pattern="\/.*" placeholder="/绝对路径/transcripts" aria-describedby="record-settings-path-help" autocomplete="off">
+                <button id="record-settings-transcripts-choose" class="btn" type="button" aria-label="选择逐字稿目录" hidden>选择文件夹</button>
+              </div>
+            </div>
+            <div class="record-settings-field">
+              <label for="record-settings-minutes-dir">纪要目录</label>
+              <div class="record-settings-path-control">
+                <input type="text" id="record-settings-minutes-dir" required pattern="\/.*" placeholder="/绝对路径/minutes" aria-describedby="record-settings-path-help" autocomplete="off">
+                <button id="record-settings-minutes-choose" class="btn" type="button" aria-label="选择纪要目录" hidden>选择文件夹</button>
+              </div>
+            </div>
+          </div>
+          <p class="record-settings-help" id="record-settings-path-mode">用 Mac 本机地址打开时可浏览文件夹；从局域网访问时，请填写网关所在 Mac 的绝对路径。</p>
+          <p class="record-settings-help" id="record-settings-path-help">音频按「根目录 / 日期 / 会话」存放；逐字稿为 <code>YYYYMMDD-SID.transcript.md</code>，纪要为 <code>YYYYMMDD-SID.md</code>。目录变更只影响新会话及新文稿；旧文件不移动、不删除，仍可访问，已有会话的文稿保留原路径。</p>
+        </fieldset>
+      </fieldset>
+      <p class="record-settings-help" id="record-settings-capabilities">服务器配置状态待读取（不测试模型连接）。</p>
+      <p class="record-settings-help" id="record-settings-overrides" hidden></p>
+      <div class="record-settings-footer">
+        <p id="record-settings-status" class="record-settings-status" role="status">正在读取设置…</p>
+        <div class="ctl-row">
+          <button type="submit" class="btn primary" id="record-settings-save" disabled>保存录音设置</button>
+          <button type="button" class="btn" id="record-settings-reload" hidden>重新读取设置</button>
+        </div>
+      </div>
+    </form>
+  </section>
+  <dialog id="directory-picker" class="directory-picker" aria-labelledby="directory-picker-title">
+    <h2 id="directory-picker-title">选择文件夹</h2>
+    <div id="directory-picker-roots" class="ctl-row" aria-label="常用位置"></div>
+    <p id="directory-picker-path" class="directory-picker-path" aria-label="当前文件夹">—</p>
+    <button id="directory-picker-up" class="btn" type="button" disabled>上一级</button>
+    <div id="directory-picker-list" class="directory-picker-list" aria-label="子文件夹"></div>
+    <p id="directory-picker-status" class="record-settings-status" role="status"></p>
+    <div class="ctl-row directory-picker-actions">
+      <button id="directory-picker-cancel" class="btn" type="button" autofocus>取消</button>
+      <button id="directory-picker-select" class="btn primary" type="button" disabled>使用此文件夹</button>
+    </div>
+  </dialog>
+</main>
+<script>
+(function(){
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const tokenKey = "jarvis_token";
+  const tokenHint = "请先在本页「访问令牌」中验证并保存令牌。";
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname);
+  function getToken(){
+    try { return localStorage.getItem(tokenKey) || ""; } catch(e){ return ""; }
+  }
+  function message(id, text, tone){
+    $(id).textContent = text;
+    $(id).className = "record-settings-status" + (tone ? " " + tone : "");
+  }
+  async function settingsFetch(url, options = {}, token = getToken()){
+    const headers = {};
+    if (token) headers["X-Jarvis-Token"] = token;
+    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch(url, {...options, headers, cache:"no-store", signal:controller.signal});
+      if (!res.ok){
+        const error = new Error();
+        error.status = res.status;
+        try { error.detail = (await res.json()).error; } catch(e){}
+        throw error;
+      }
+      return await res.json();
+    } finally { clearTimeout(timer); }
+  }
+  function postSettings(url, data){
+    return settingsFetch(url, {method:"POST", body:JSON.stringify(data)});
+  }
+
+  let weatherBusy = false, weatherEditable = false, weatherReady = "";
+  const weatherKey = $("weather-api-key"), weatherSave = $("weather-settings-save"), weatherReload = $("weather-settings-reload");
+  function syncWeather(){
+    weatherKey.disabled = !weatherEditable;
+    weatherKey.readOnly = weatherBusy;
+    weatherSave.disabled = !weatherEditable || weatherBusy || !weatherKey.value.trim();
+    weatherReload.disabled = weatherBusy;
+  }
+  function renderWeather(settings){
+    weatherEditable = !!settings.editable;
+    $("weather-settings-form").hidden = !weatherEditable;
+    $("weather-settings-info").textContent = settings.api_host ? settings.location + " · " + settings.api_host : "和风天气 · 仅 Mac 本机可修改";
+    weatherReady = !weatherEditable ? "尚未配置 API Host。请先配置后重启网关。" :
+      settings.provider === "qweather" ? "已启用和风天气。只有更换 Key 才需要填写。" : "尚未启用。请填写和风天气 API Key。";
+    message("weather-settings-status", weatherReady);
+  }
+  async function loadWeather(){
+    if (!local || weatherBusy || weatherEditable) return;
+    weatherBusy = true;
+    syncWeather();
+    message("weather-settings-status", "正在读取天气设置…");
+    try {
+      renderWeather(await settingsFetch("/weather-settings"));
+      weatherReload.hidden = true;
+    } catch(e){
+      weatherReload.hidden = false;
+      message("weather-settings-status", e.status === 401 ? tokenHint : "无法读取天气设置，请确认通过本机地址打开并重试。", "bad");
+    } finally { weatherBusy = false; syncWeather(); }
+  }
+  weatherReload.addEventListener("click", loadWeather);
+  weatherKey.addEventListener("input", () => {
+    syncWeather();
+    if (weatherEditable && !weatherBusy) message("weather-settings-status", weatherKey.value.trim() ? "已填写，尚未保存。" : weatherReady);
+  });
+  $("weather-settings-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const apiKey = weatherKey.value.trim();
+    if (!local || !weatherEditable || weatherBusy || !apiKey) return;
+    weatherBusy = true;
+    syncWeather();
+    message("weather-settings-status", "正在验证和风天气，尚未保存。");
+    try {
+      const settings = await postSettings("/weather-settings", {api_key:apiKey});
+      weatherKey.value = "";
+      renderWeather(settings);
+      message("weather-settings-status", "保存成功：和风天气已验证并启用。", "ok");
+    } catch(e){
+      const hint = e.status === 401 ? tokenHint : e.detail || "未收到保存确认，请稍后重试。";
+      message("weather-settings-status", hint + " 输入已保留。", "bad");
+    } finally { weatherBusy = false; syncWeather(); }
+  });
+
+  let recordSettingsSnapshot = null, recordSettingsBusy = false, recordSettingsDirty = false;
+  const record = name => $("record-settings-" + name);
+  const directoryLabels = {recordings:"音频根目录", transcripts:"逐字稿目录", minutes:"纪要目录"};
+  const directoryDialog = $("directory-picker");
+  const directoryRoots = $("directory-picker-roots"), directoryList = $("directory-picker-list");
+  const directoryUp = $("directory-picker-up"), directorySelect = $("directory-picker-select");
+  let directoryTarget = null, directoryData = null, directoryRequest = 0;
+
+  function addDirectoryButton(container, label, path){
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn";
+    button.textContent = label;
+    button.addEventListener("click", () => loadDirectory(path));
+    container.appendChild(button);
+  }
+  async function loadDirectory(path, fallback = false){
+    const request = ++directoryRequest;
+    directoryData = null;
+    directoryUp.disabled = directorySelect.disabled = true;
+    directoryList.replaceChildren();
+    $("directory-picker-path").textContent = path || "用户目录";
+    message("directory-picker-status", "正在读取文件夹…");
+    try {
+      const query = path ? "?path=" + encodeURIComponent(path) : "";
+      const data = await settingsFetch("/recording-directories" + query);
+      if (request !== directoryRequest || !directoryDialog.open) return;
+      directoryData = data;
+      $("directory-picker-path").textContent = data.path;
+      directoryRoots.replaceChildren();
+      data.roots.forEach(root => addDirectoryButton(directoryRoots, root.label, root.path));
+      data.directories.forEach(folder => addDirectoryButton(directoryList, folder.name, folder.path));
+      directoryUp.disabled = !data.parent;
+      directorySelect.disabled = false;
+      message("directory-picker-status", data.truncated ? "仅显示前 200 个子文件夹，其余可手动填写路径。" :
+        data.directories.length ? "点击文件夹可进入，也可使用当前文件夹。" : "没有可浏览的子文件夹，可使用当前文件夹。");
+    } catch(e){
+      if (request !== directoryRequest || !directoryDialog.open) return;
+      if (fallback && path && [400, 403, 404].includes(e.status)) return loadDirectory("");
+      message("directory-picker-status", e.status === 401 ? tokenHint : e.detail || "无法读取文件夹，请重试或手动填写路径。", "bad");
+    }
+  }
+  Object.entries(directoryLabels).forEach(([kind, label]) => {
+    const button = record(kind + "-choose"), field = record(kind + "-dir");
+    button.hidden = !local;
+    button.addEventListener("click", () => {
+      if (!local || recordSettingsBusy || !recordSettingsSnapshot || field.readOnly || directoryDialog.open) return;
+      directoryTarget = field;
+      $("directory-picker-title").textContent = "选择" + label;
+      directoryRoots.replaceChildren();
+      addDirectoryButton(directoryRoots, "用户目录", "");
+      directoryDialog.showModal();
+      loadDirectory(field.value.trim(), true);
+    });
+  });
+  if (local) $("record-settings-path-mode").textContent = "可直接选择已有文件夹，也可手动填写绝对路径。";
+  directoryUp.addEventListener("click", () => { if (directoryData?.parent) loadDirectory(directoryData.parent); });
+  $("directory-picker-cancel").addEventListener("click", () => directoryDialog.close());
+  directorySelect.addEventListener("click", () => {
+    if (!directoryData || !directoryTarget || directoryTarget.readOnly) return;
+    if (directoryTarget.value !== directoryData.path){
+      directoryTarget.value = directoryData.path;
+      directoryTarget.dispatchEvent(new Event("input", {bubbles:true}));
+    }
+    directoryDialog.close();
+  });
+
+  function recordSettingsMessage(text, tone){ message("record-settings-status", text, tone); }
+  function syncRecordSettingsControls(){
+    record("fields").disabled = recordSettingsBusy || !recordSettingsSnapshot;
+    record("save").disabled = recordSettingsBusy || !recordSettingsSnapshot;
+    record("reload").disabled = recordSettingsBusy;
+    record("form").setAttribute("aria-busy", String(recordSettingsBusy));
+    const transcription = record("transcription").checked;
+    record("summary").disabled = !transcription;
+    if (!transcription) record("summary").checked = false;
+    [["asr-api", record("asr-mode").value === "api"],
+     ["summary-api", record("summary-mode").value === "api"],
+     ["hermes", record("summary-mode").value === "hermes"]].forEach(([name, enabled]) => {
+      record(name).hidden = record(name).disabled = !enabled;
+    });
+    ["asr", "summary"].forEach(kind => { record(kind + "-key").disabled = record(kind + "-clear").checked; });
+  }
+  function renderRecordSettings(data){
+    const s = data.settings;
+    record("transcription").checked = !!s.transcription_enabled;
+    record("summary").checked = !!s.summary_enabled;
+    record("asr-mode").value = s.asr_mode;
+    record("summary-mode").value = s.summary_mode;
+    record("language").value = s.asr_language || "";
+    ["asr", "summary"].forEach(kind => {
+      const config = s[kind + "_api"];
+      record(kind + "-url").value = config.base_url;
+      record(kind + "-model").value = config.model;
+      record(kind + "-timeout").value = String(config.timeout ?? "");
+      record(kind + "-key").value = "";
+      record(kind + "-clear").checked = false;
+      record(kind + "-key-state").textContent = config.api_key_set ? "服务器已保存密钥（不回显）" : "服务器未设置密钥";
+    });
+    record("hermes-model").value = s.hermes.model || "";
+    record("hermes-timeout").value = String(s.hermes.timeout ?? "");
+    const overrides = data.environment_overrides || [];
+    ["recordings", "transcripts", "minutes"].forEach(kind => {
+      const field = record(kind + "-dir");
+      field.value = s[kind + "_dir"];
+      field.readOnly = overrides.includes(kind + "_dir");
+      const button = record(kind + "-choose");
+      button.disabled = field.readOnly;
+      button.title = field.readOnly ? "此目录由环境变量控制" : "";
+    });
+    const status = data.status || {};
+    record("capabilities").textContent = "服务器配置状态（非连接测试）：Hermes " + (status.hermes_available ? "可用" : "不可用") + " · 纪要 " + (status.summary_configured ? "已配置" : "未配置") + " · 转写 " + (status.asr_configured ? "已配置" : "未配置");
+    record("overrides").hidden = !overrides.length;
+    record("overrides").textContent = overrides.length ? "环境变量覆盖：" + overrides.join("、") + "。受控目录不可编辑。" : "";
+    recordSettingsSnapshot = s;
+    recordSettingsDirty = false;
+    syncRecordSettingsControls();
+  }
+  function recordSettingsError(error, saving){
+    if (error.status === 401) return tokenHint;
+    if (error.status === 409) return "录音处理正忙，暂不能保存设置；请等待处理结束后手动保存。";
+    if (error.status === 400) return "设置无效。" + (error.detail || "请检查 URL、模型、超时及绝对目录。");
+    if (error.status === 404) return "设置接口尚未加载，请确认网关已更新。";
+    if (error.name === "AbortError") return saving ? "保存响应超时，结果尚未确认；请勿连续提交，可重新打开页面核对配置。" : "读取设置超时，请手动重新读取。";
+    return saving ? "保存未能确认，请检查网关连接；不会自动重试。" : "读取设置失败，请检查网关连接后手动重新读取。";
+  }
+  async function loadRecordSettings(){
+    if (recordSettingsBusy || recordSettingsSnapshot || recordSettingsDirty) return;
+    recordSettingsBusy = true;
+    syncRecordSettingsControls();
+    recordSettingsMessage("正在读取设置…");
+    try {
+      renderRecordSettings(await settingsFetch("/recording-settings"));
+      record("reload").hidden = true;
+      recordSettingsMessage("设置已读取。编辑后点击保存。");
+    } catch(e){
+      record("reload").hidden = false;
+      recordSettingsMessage(recordSettingsError(e, false), "bad");
+    } finally { recordSettingsBusy = false; syncRecordSettingsControls(); }
+  }
+  function recordSettingsPatch(){
+    const old = recordSettingsSnapshot, patch = {};
+    const changed = (target,key,value,previous) => { if (value !== previous) target[key] = value; };
+    const value = name => record(name).value.trim();
+    function timeout(name, optional){
+      const raw = value(name);
+      if (!raw && optional) return undefined;
+      const n = Number(raw);
+      if (!raw || !Number.isInteger(n) || n < 1 || n > 3600) throw new Error("超时必须是 1–3600 秒的整数。");
+      return n;
+    }
+    changed(patch, "transcription_enabled", !!record("transcription").checked, old.transcription_enabled);
+    changed(patch, "summary_enabled", !!record("transcription").checked && !!record("summary").checked, old.summary_enabled);
+    changed(patch, "asr_mode", value("asr-mode"), old.asr_mode);
+    changed(patch, "summary_mode", value("summary-mode"), old.summary_mode);
+    changed(patch, "asr_language", value("language"), old.asr_language);
+    ["recordings", "transcripts", "minutes"].forEach(kind => {
+      const dir = value(kind + "-dir");
+      if (!dir.startsWith("/")) throw new Error("归档目录必须是服务器上的绝对路径（以 / 开头）。");
+      changed(patch, kind + "_dir", dir, old[kind + "_dir"]);
+    });
+    ["asr", "summary"].forEach(kind => {
+      const config = {}, previous = old[kind + "_api"];
+      changed(config, "base_url", value(kind + "-url"), previous.base_url);
+      changed(config, "model", value(kind + "-model"), previous.model);
+      changed(config, "timeout", timeout(kind + "-timeout", false), previous.timeout);
+      if (record(kind + "-clear").checked) config.api_key = "";
+      else if (value(kind + "-key")) config.api_key = value(kind + "-key");
+      if (Object.keys(config).length) patch[kind + "_api"] = config;
+    });
+    const hermes = {}, hermesTimeout = timeout("hermes-timeout", true);
+    changed(hermes, "model", value("hermes-model"), old.hermes.model);
+    if (hermesTimeout !== undefined) changed(hermes, "timeout", hermesTimeout, old.hermes.timeout);
+    if (Object.keys(hermes).length) patch.hermes = hermes;
+    return patch;
+  }
+  async function saveRecordSettings(event){
+    event.preventDefault();
+    if (recordSettingsBusy || !recordSettingsSnapshot) return;
+    let patch;
+    try { patch = recordSettingsPatch(); }
+    catch(e){ recordSettingsMessage(e.message, "bad"); return; }
+    if (!Object.keys(patch).length){ recordSettingsMessage("没有需要保存的更改；未调用模型，也未重试录音。"); return; }
+    recordSettingsBusy = true;
+    syncRecordSettingsControls();
+    recordSettingsMessage("正在保存设置…");
+    try {
+      renderRecordSettings(await postSettings("/recording-settings", patch));
+      recordSettingsMessage("设置已保存。目录变更仅影响新会话及新文稿；未调用模型，未自动重试旧录音。", "ok");
+    } catch(e){ recordSettingsMessage(recordSettingsError(e, true) + " 表单内容已保留。", "bad"); }
+    finally { recordSettingsBusy = false; syncRecordSettingsControls(); }
+  }
+  record("reload").addEventListener("click", loadRecordSettings);
+  record("form").addEventListener("submit", saveRecordSettings);
+  ["input", "change"].forEach(event => {
+    record("form").addEventListener(event, () => {
+      if (recordSettingsBusy || !recordSettingsSnapshot) return;
+      recordSettingsDirty = true;
+      syncRecordSettingsControls();
+      recordSettingsMessage("有未保存的更改。");
+    });
+  });
+
+  const tokenInput = $("auth-token"), tokenSave = $("save-token"), tokenClear = $("clear-token");
+  let tokenBusy = false;
+  function renderToken(){
+    const present = !!getToken();
+    tokenClear.hidden = !present;
+    message("token-status", present ? "已保存本机令牌。" : "未保存本机令牌。仅在网关启用鉴权时需要填写。");
+  }
+  async function saveToken(event){
+    event.preventDefault();
+    const candidate = tokenInput.value.trim();
+    if (tokenBusy || !candidate) return;
+    tokenBusy = tokenSave.disabled = tokenClear.disabled = tokenInput.readOnly = true;
+    try {
+      await settingsFetch("/status", {}, candidate);
+      localStorage.setItem(tokenKey, candidate);
+      tokenInput.value = "";
+      renderToken();
+      message("token-status", "令牌已验证并保存到当前浏览器。", "ok");
+      await initialSettings;
+      await Promise.all([loadRecordSettings(), loadWeather()]);
+    } catch(e){
+      message("token-status", e.status === 401 ? "令牌不正确，未覆盖原有令牌。" : "未能验证或保存令牌，请检查网关连接和浏览器存储。", "bad");
+    } finally { tokenBusy = tokenSave.disabled = tokenClear.disabled = tokenInput.readOnly = false; }
+  }
+  $("token-form").addEventListener("submit", saveToken);
+  tokenClear.addEventListener("click", () => {
+    try { localStorage.removeItem(tokenKey); }
+    catch(e){ message("token-status", "无法清除本机令牌。", "bad"); return; }
+    window.location.reload();
+  });
+
+  // Settings page startup: no polling, and no settings reads on the dashboard.
+  renderToken();
+  const initialSettings = Promise.all([loadRecordSettings(), loadWeather()]);
+})();
+</script>
+</body>
+</html>

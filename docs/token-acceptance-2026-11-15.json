@@ -1,0 +1,91 @@
+{
+  "date": "2026-11-15",
+  "timezone": "+08:00",
+  "scope": "Token collection, daily aggregate persistence and board idle display only",
+  "result": "passed",
+  "statistics_sample": {
+    "source": "OpenToken",
+    "scope": "today_tools",
+    "basis": "with_cache",
+    "with_cache": 58278729,
+    "without_cache": 2426519,
+    "health": "partial",
+    "account_complete": false,
+    "known_tools": ["codex", "hermes", "zcode"],
+    "warning_categories": ["auth_rejected", "cache_stale"],
+    "gateway_known_subset": 5465,
+    "gateway_calls": 8,
+    "gateway_migrated_known_subset": 4790,
+    "gateway_migrated_calls": 7,
+    "views_added_together": false,
+    "numbers_are_a_sample_not_hardcoded": true
+  },
+  "persistence": {
+    "path": "run/token-usage-today.json",
+    "mode": "0600",
+    "atomic_replace": true,
+    "content": "date, aggregate counters, timestamps, basis and safe warning categories; no chat/session/credentials/raw stderr",
+    "restart_restores_today": true,
+    "same_day_refresh_failure_keeps_stale_snapshot": true,
+    "real_aggregate_failed_collector_check": "scratch-only clone; production not deliberately broken",
+    "day_rollover_check": "simulated-date unit tests, not a real midnight wait",
+    "rootless_server_or_default_service_reads_real_cache": false
+  },
+  "gateway": {
+    "gateway_only_restarts": 2,
+    "whisper_receipt_unchanged": true,
+    "private_configuration_unchanged": true,
+    "final_runtime_mode": "auto",
+    "idle_lan_response_bytes": 249,
+    "board_buffer_bytes": 512,
+    "record_without_auth": 401,
+    "record_missing_with_auth": 404,
+    "first_deploy_script_final_mode_assertion": "transient mismatch; independent final read-only retest passed; cause not captured"
+  },
+  "firmware": {
+    "board": "ESP32-S31-Korvo-1",
+    "idf": "v6.2.0",
+    "target": "esp32s31 --preview",
+    "app_bytes": 3674112,
+    "app_sha256": "5172b51c6ec88a677b4eda4f2eb321b34e6b77fa0e2730e502dae6a7d97a9e30",
+    "flash_offset": "0x20000",
+    "slot_bytes": 4194304,
+    "slot_free_bytes": 520192,
+    "partition_matches_original_flash_backup": true,
+    "flash_seconds": 197.9,
+    "flash_hash_verified": true,
+    "nvs_wifi_models_bootloader_otadata_efuses_written": false,
+    "build_first_script_exit": 127,
+    "build_first_script_failure": "post-build chmod missing after PATH override; C build and signing had completed",
+    "build_final_exit": 0,
+    "flash_exit": 0
+  },
+  "tests": {
+    "gateway": {"passed": 405, "skipped": 1, "skip_reason": "optional Pillow"},
+    "firmware_host": {"run": 177, "passed": 175, "skipped": 2, "skip_reason": "optional real crypto environment"},
+    "idle_portable_c": {"passed": 6, "included_in_firmware_host_total": true},
+    "source_credential_scan": {"files": 12, "passed": true},
+    "task_diff_check": "passed"
+  },
+  "board": {
+    "display": [800, 480],
+    "statistics_area": {"x": 16, "y": 70, "width": 224, "height": 86},
+    "token_response_observed": true,
+    "date_source_scope_and_both_bases_match_gateway": true,
+    "actual_idle_label_visible_with_tf_error_caption": true,
+    "visibility_evidence": "待机页亮了 (224x86 @ 16,70, independent=1, caption=1)",
+    "evidence_kind": "real serial response and LVGL visibility log; not a new photo/bitmap screenshot",
+    "missing_card_scenario": "bench THINKING display mode followed by a real missing-card record.start failure returning to IDLE with actual error caption",
+    "card_ready": false,
+    "record_state": "error",
+    "recorded_seconds": 0,
+    "saved_seconds": 0,
+    "panic_observed": false,
+    "board_verification_exit": 0
+  },
+  "remaining": [
+    "Some cloud accounts are unsynchronized; known tool usage is not a full account bill or balance",
+    "TF long recording, offline recovery/resume and continuous six-hour acceptance remain untested because no card is mounted",
+    "Earlier strict ASR accuracy retry had misrecognized words; not changed or re-certified by this Token fix"
+  ]
+}

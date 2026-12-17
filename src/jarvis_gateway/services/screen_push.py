@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 CHART_TTL_SEC = 600
+BOARD_WEATHER_BYTES = 45
+BOARD_WEATHER_DETAIL_BYTES = 143
 CHART_KEEP = 20
 CHART_SIZE = (320, 240)
 
@@ -53,31 +55,77 @@ _WEATHER_BRIEF = (
 )
 
 
-def weather_brief(weather: Dict[str, Any]) -> str:
+def weather_brief(weather: Dict[str, Any], *, detailed: bool = False) -> str:
     """把天气压成待机页一行的短句，例如「武汉 15度 细雨」。"""
+    if weather.get("provider") == "qweather" and not weather.get("query_ok"):
+        return "天气未更新" if weather.get("status") == "stale" else "天气暂不可用"
     if not weather.get("query_ok"):
         return ""
     loc = str(weather.get("location") or "").strip()
     temp = str(weather.get("temperature") or "").strip()
     desc = str(weather.get("description") or "").strip()
-    cond = next((label for key, label in _WEATHER_BRIEF if key in desc.lower()), desc)
+    fallback = "天气情况未识别" if desc.isascii() and any(ch.isalpha() for ch in desc) else desc
+    cond = next((label for key, label in _WEATHER_BRIEF if key in desc.lower()), fallback)
     # 板子的中文字库没有「°」，用「度」代替。
     parts = [p for p in (loc, (temp + "度") if temp and temp != "--" else "", cond) if p]
+    if weather.get("provider") == "qweather":
+        credit = " ".join(weather["attributions"])
+        # Wide screens already show the clock separately; keep their summary free of a second time.
+        text = (" ".join(parts) + "\n" + credit) if detailed else " ".join([*parts, weather["valid_clock"], credit])
+        cap = BOARD_WEATHER_DETAIL_BYTES if detailed else BOARD_WEATHER_BYTES
+        # Never truncate required attribution to fit a board's field.
+        return text if len(text.encode("utf-8")) <= cap else "天气见控制台"
     return " ".join(parts)
 
 
 def idle_payload(token_snapshot: Dict[str, Any], weather_snapshot: Dict[str, Any],
-                 turns: int, now: Optional[datetime.datetime] = None) -> Dict[str, Any]:
-    """板子待机页要的几个短字段：几百字节，板子的接收缓冲放得下。"""
+                 turns: int, now: Optional[datetime.datetime] = None, *,
+                 weather_detail: bool = False) -> Dict[str, Any]:
+    """Compact fields with an opt-in weather format for wide screens."""
     now = now or datetime.datetime.now()
+
+    def short(value: Any, byte_limit: int) -> str:
+        return str(value or "").encode("utf-8")[:byte_limit].decode("utf-8", errors="ignore")
+
+    basis = short(token_snapshot.get("basis", "session"), 16)
     return {
         "now": now.strftime("%H:%M"),
-        "date": now.strftime("%Y-%m-%d"),
-        "weather": weather_brief(weather_snapshot),
-        "tokens": token_snapshot.get("total_str", ""),
-        "tokens_norm": token_snapshot.get("total_normalized_str", ""),
-        "turns": int(turns),
+        "date": short(token_snapshot.get("date") or now.strftime("%Y-%m-%d"), 10),
+        "weather": short(weather_brief(weather_snapshot, detailed=weather_detail),
+                         BOARD_WEATHER_DETAIL_BYTES if weather_detail else BOARD_WEATHER_BYTES),
+        "tokens": short(token_snapshot.get("total_str", ""), 23),
+        # A provider's aggregate total does not disclose its cache breakdown.
+        "tokens_norm": short(token_snapshot.get("total_normalized_str", ""), 23) if basis == "with_cache" else "",
+        "turns": max(0, min(999999999, int(turns))),
+        "token_source": short(token_snapshot.get("source", "GatewayUsage"), 23),
+        "token_scope": short(token_snapshot.get("scope", "gateway_session"), 23),
+        "token_health": short(token_snapshot.get("health", "local"), 15),
+        "token_basis": basis,
     }
+
+
+def token_page_payload(snapshot: Dict[str, Any]) -> Dict[str, Any]:
+    """Dedicated ESP32 Token page: aggregate/provenance only, no unbounded maps."""
+    fields = ("total", "total_str", "total_normalized", "total_normalized_str", "pct",
+              "date", "source", "scope", "basis", "health", "cached", "estimated", "incomplete")
+    payload = {key: snapshot[key] for key in fields if key in snapshot}
+
+    def short(text: str, cap: int) -> str:
+        return text.encode("utf-8")[:cap].decode("utf-8", errors="ignore")
+
+    labels = []
+    for label in (snapshot.get("labels") or [])[:4]:
+        if not isinstance(label, str):
+            continue
+        name, separator, value = label.rpartition("  ")
+        if separator:
+            value = short(value, 23)
+            name = short(name, max(0, 47 - 2 - len(value.encode("utf-8"))))
+            labels.append(name + "  " + value)
+        else:
+            labels.append(short(label, 47))
+    payload["labels"] = labels
+    return payload
 
 
 def wants_chart(text: str) -> bool:
@@ -141,7 +189,7 @@ class ScreenPush:
 
         img = image.new("RGB", CHART_SIZE, BG)
         d = image_draw.Draw(img)
-        d.text((14, 10), "今日 Token", font=self._font(15), fill=MUTED)
+        d.text((14, 10), "今日词元用量", font=self._font(15), fill=MUTED)
         d.text((14, 30), _fmt(total), font=self._font(34), fill=INK)
         d.text((14, 70), "含缓存口径", font=self._font(13), fill=MUTED)
         d.line((14, 90, width - 14, 90), fill=RULE)
@@ -163,7 +211,7 @@ class ScreenPush:
             d.text((width - 14, y), _fmt(value), font=self._font(13), fill=MUTED, anchor="ra")
 
         d.line((14, height - 30, width - 14, height - 30), fill=RULE)
-        d.text((14, height - 23), "贾维斯 · " + now.strftime("%m-%d %H:%M"), font=self._font(12), fill=MUTED)
+        d.text((14, height - 23), "网关统计 · " + now.strftime("%m-%d %H:%M"), font=self._font(12), fill=MUTED)
 
         self.chart_dir.mkdir(parents=True, exist_ok=True)
         path = self.chart_dir / ("tokens-%s.jpg" % now.strftime("%Y%m%d-%H%M%S"))

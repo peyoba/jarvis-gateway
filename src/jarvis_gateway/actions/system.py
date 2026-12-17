@@ -53,7 +53,10 @@ _MUSIC_NEXT_RE = re.compile(r"^(?:请|帮我)?(?:下一首|下一曲|切歌|换�
 _LOCK_RE = re.compile(r"^(?:请|帮我)?(?:锁屏|锁定屏幕|锁一下屏)[。！!]*$")
 
 
-_WAKE_PREFIXES = ("嘿，贾维斯", "嘿贾维斯", "贾维斯，", "贾维斯,", "贾维斯：", "贾维斯:", "贾维斯 ")
+_WAKE_PREFIXES = (
+    "嘿，贾维斯", "嘿贾维斯", "贾维斯，", "贾维斯,", "贾维斯：", "贾维斯:", "贾维斯 ",
+    "嘿，Aistone", "嘿Aistone", "Aistone，", "Aistone,", "Aistone：", "Aistone:", "Aistone ",
+)
 
 
 def strip_wake_word(text: str) -> tuple[str, bool]:
@@ -64,9 +67,9 @@ def strip_wake_word(text: str) -> tuple[str, bool]:
     """
     t = (text or "").strip()
     for prefix in _WAKE_PREFIXES:
-        if t.startswith(prefix):
+        if t.lower().startswith(prefix.lower()):
             return t[len(prefix):].strip(" ，,。！!：:"), True
-    if t == "贾维斯":
+    if t == "贾维斯" or t.lower() == "aistone":
         return "", True
     return t, False
 

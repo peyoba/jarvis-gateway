@@ -72,6 +72,18 @@ def _manager(primary_reply=None, fallback_reply=None, **options):
     return LLMClientManager(cfg, client_factory=factory), factory
 
 
+def test_chat_uses_aistone_identity_and_preserves_action_protocol():
+    manager, factory = _manager(primary_reply="我是 Aistone。")
+    result = manager.chat_result("你叫什么名字？")
+    assert result.success and result.reply == "我是 Aistone。"
+    messages = factory.clients[0].calls[0]["messages"]
+    assert messages[0]["role"] == "system"
+    assert messages[0]["content"].startswith("你是 Aistone，")
+    assert "你是贾维斯" not in messages[0]["content"]
+    assert "[ACTION:query_tokens]" in messages[0]["content"]
+    assert messages[-1]["content"] == "你叫什么名字？"
+
+
 def test_chat_falls_back_and_parses_actions():
     manager, factory = _manager(fallback_reply="好的。[ACTION:volume_up]")
     result = manager.chat_result("大点声")

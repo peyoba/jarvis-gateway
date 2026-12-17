@@ -215,7 +215,7 @@ def test_dashboard_shows_memory_card():
     html = (Path(__file__).resolve().parents[1]
             / "src" / "jarvis_gateway" / "web" / "dashboard.html").read_text(encoding="utf-8")
     for marker in ('id="mem-facts"', 'id="mem-turns"', 'id="mem-evolve"',
-                   'id="mem-consolidate"', '"/memory?summary=1"'):
+                   'id="mem-consolidate"', '"/memory?summary=1&preview=1"'):
         assert marker in html
 
 
@@ -275,7 +275,12 @@ def test_memory_http_endpoints(tmp_path):
         assert status == 200 and payload["status"] == "added"
 
         status, payload = request(base + "/memory?summary=1")
-        assert payload["summary"]["facts"] == 1
+        assert status == 200 and payload["summary"]["facts"] == 1
+        assert not {"recent_facts", "dir", "persona_chars"} & payload["summary"].keys()
+        assert request(base + "/memory?summary=1&preview=1")[0] == 401
+        status, preview = request(base + "/memory?summary=1&preview=1", token="secret123")
+        assert status == 200 and preview["summary"]["recent_facts"] == ["用户在做 ESP32 语音助手"]
+        assert "dir" not in preview["summary"]
 
         status, _payload = request(base + "/memory", data={"action": "add", "text": "偷偷写入"})
         assert status == 401

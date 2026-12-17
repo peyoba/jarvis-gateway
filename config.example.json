@@ -44,10 +44,25 @@
     "port": 8080,
     "opentoken_bin": "opentoken",
     "weather_city": "Beijing",
-    "weather_label": "北京"
+    "weather_label": "北京",
+    "weather_provider": "wttr",
+    "qweather": {
+      "api_host": "",
+      "latitude": 39.92,
+      "longitude": 116.41,
+      "api_key_file": "~/.config/jarvis-gateway/qweather.key",
+      "max_age_sec": 1800
+    }
   },
   "board": {
     "notes_dir": "~/.jarvis/notes",
+    "recordings_dir": "",
+    "short_max_seconds": 60,
+    "bean_max_seconds": 120,
+    "record_segment_seconds": 60,
+    "record_max_seconds": 21600,
+    "record_summary_enabled": true,
+    "record_silence_rms": 40,
     "firmware_bin": ""
   }
 }

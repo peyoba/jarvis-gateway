@@ -85,4 +85,6 @@ jobs:
         html = importlib.resources.files("jarvis_gateway").joinpath("web/dashboard.html").read_text()
         assert "startRecording" in html
         assert "micSession" in html
+        settings = importlib.resources.files("jarvis_gateway").joinpath("web/settings.html").read_text()
+        assert 'id="record-settings-form"' in settings
         PY

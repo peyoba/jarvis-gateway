@@ -24,7 +24,7 @@ DEFAULT_HISTORY_KEEP = 400
 DEFAULT_EVERY_TURNS = 6
 DEFAULT_MIN_INTERVAL_SEC = 20.0
 
-CONSOLIDATE_SYSTEM_PROMPT = "你在维护桌面语音助手贾维斯的长期记忆。只输出 JSON，不要输出解释或代码块。"
+CONSOLIDATE_SYSTEM_PROMPT = "你在维护桌面语音助手 Aistone 的长期记忆。只输出 JSON，不要输出解释或代码块。"
 
 CONSOLIDATE_USER_PROMPT = """阅读最近的对话，提炼值得长期记住的信息。
 
@@ -450,7 +450,7 @@ class Memory:
         dialogue = []
         for item in self.recent_exchanges(max(12, self.every_turns * 2)):
             dialogue.append("用户：" + _clip(str(item.get("heard", "")), 160))
-            dialogue.append("贾维斯：" + _clip(str(item.get("reply", "")), 160))
+            dialogue.append("Aistone：" + _clip(str(item.get("reply", "")), 160))
         user = CONSOLIDATE_USER_PROMPT.format(facts=fact_lines, dialogue="\n".join(dialogue))
         return [
             {"role": "system", "content": CONSOLIDATE_SYSTEM_PROMPT},

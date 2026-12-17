@@ -88,6 +88,8 @@ export JARVIS_AUTH_TOKEN="$(openssl rand -hex 24)"
 
 开启后，客户端写请求与完整 `/status` 需带 `Authorization: Bearer <token>` 或 `X-Jarvis-Token: <token>`。**2026-11-09 之后编译的 Korvo-1 固件会带上这个请求头**：令牌存在板子的 NVS 里，在控制台点「同步到开发板」时和地址一起写入。更早的固件不带，启用鉴权前请先更新固件。`/ping`、不含最近文本的 `/status?summary=1` 和 `/mode?simple=1` 保持开放供板子/App 做健康检查；完整 `/status` 因包含最近听写内容，配置令牌后需要鉴权。
 
+网页访问令牌、天气和长录音处理参数统一在首页顶部的 **参数设置**（`/settings`）管理。验证过的网关令牌只保存在当前浏览器；首页显示「在线 · 待验证」时，点击「去验证令牌」即可，不必等待弹窗。
+
 模式切换使用 POST；旧 GET 写接口返回 405，仍使用旧接口的固件需要同步修改。并行音频请求返回 429，不再乱序上屏。网页单次录音最多 60 秒，上传请求体最多 8 MiB、解码后最多 120 秒。
 
 配置优先级为 `--config PATH` > `JARVIS_CONFIG` > 工程 `config.json` > 标准位置，例如 `./jarvis --config /path/to/config.json start`。选定路径会传给网关子进程和 LaunchAgent，菜单栏 App 也遵循显式路径/环境变量优先级；Finder/launchd 环境需单独配置，密钥不会复制到 plist。
@@ -105,6 +107,29 @@ export JARVIS_AUTH_TOKEN="$(openssl rand -hex 24)"
 ```
 
 控制台首页的「开发板地址」面板有同样两个按钮：**同步到开发板**（地址没变就跳过、不碰串口）和**写入指定地址**，从手机或别的电脑也能点。需要 `pyserial`（`venv/bin/pip install pyserial`，或 `pip install 'jarvis-gateway[serial]'`）。打开串口会让开发板复位数秒，因此只在地址确实变化时才写入；机制与排错见 [开发板网关地址自动同步](docs/开发板网关地址自动同步.md)。
+
+### 7. 可选：使用和风天气实时数据
+
+到[和风天气控制台](https://console.qweather.com/)创建 API Key 并查看专属 API Host。请勿把 Key 写进项目配置、笔记或聊天。
+
+在现有 `config.json` 的 `data_service` 中保留其他配置，新增或修改下面这些字段。经纬度示例为武汉市中心；需要区县实况时换成目标地点的坐标，同时更新显示名。`auto` 在没有本机凭据时继续使用原来的天气源。
+
+```json
+{
+  "weather_provider": "auto",
+  "weather_label": "武汉",
+  "qweather": {
+    "api_host": "你的控制台分配的域名.qweatherapi.com",
+    "latitude": 30.59,
+    "longitude": 114.30,
+    "max_age_sec": 1800
+  }
+}
+```
+
+`api_host` 只填主机名，不加 `https://` 或路径。改完 Host 或位置需要重启网关，然后在 Mac 上打开 `http://127.0.0.1:18888/settings#weather-settings`（自定义端口以实际端口为准）。如开启鉴权，先在同页验证并保存访问令牌；再在「天气设置」粘贴 API Key 并点「验证并启用」。网关验证成功才保存并即时切换；失败不覆盖已有凭据。Key 仅保存到本机 `~/.config/jarvis-gateway/qweather.key`（权限 `600`，可选 `api_key_file` 修改位置），不会回显。
+
+网关每 10 分钟查询[实时天气 API](https://dev.qweather.com/docs/api/weather/weather-current/)，以 `validTime` 而不是请求时间判断是否过期。默认超过 30 分钟标记为「天气未更新」；启用后遇到上游请求失败不会回退。可在控制台或 `/weather` 核对来源和数据时间；若来源声明超出板端字段容量，开发板会提示到控制台查看。
 
 ---
 

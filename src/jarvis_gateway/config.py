@@ -81,10 +81,30 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "opentoken_bin": _OPENTOKEN_DEFAULT,
         "weather_city": "Beijing",
         "weather_label": "北京",
+        "weather_provider": "wttr",
+        "qweather": {
+            "api_host": "",
+            "latitude": None,
+            "longitude": None,
+            "api_key_file": "~/.config/jarvis-gateway/qweather.key",
+            "max_age_sec": 1800,
+        },
     },
     "board": {
         # 语音速记（「记一下……」）和录音豆（长录音）写到这个目录下的 Markdown 文件。
         "notes_dir": "~/.jarvis/notes",
+        # 录音豆原始音频的副本目录；留空表示放在 notes_dir/recordings 下，方便和 Markdown 记录对照复听。
+        "recordings_dir": "",
+        # 语音打字/语音对话的短录音上限（秒）：板子短按只说一句，超了引导改用录音功能。
+        "short_max_seconds": 60,
+        # 录音豆（专门的长录音）单段上限（秒）；真正的天花板是单次 POST 8 MiB，约 262 秒。
+        "bean_max_seconds": 120,
+        # /record 长会话：有界 ASR 段和整场预算，原音频始终保留。
+        "record_segment_seconds": 60,
+        "record_max_seconds": 21600,
+        "record_summary_enabled": True,
+        # 增益前、去直流 RMS 的明显静音阈值；0 禁用预过滤。
+        "record_silence_rms": 40,
         # 板子自动 OTA 用的固件镜像（muse-gadget.bin）；留空表示不下发固件。
         "firmware_bin": "",
     },
@@ -180,14 +200,55 @@ def validate_config(cfg: Dict[str, Any]) -> None:
         ("whisper", ("cli_bin", "server_bin", "model", "language", "prompt")),
         ("tts", ("voice",)),
         ("data_service", ("opentoken_bin", "weather_city", "weather_label")),
-        ("board", ("notes_dir", "firmware_bin")),
+        ("board", ("notes_dir", "recordings_dir", "firmware_bin")),
     ):
         for key in keys:
             if not isinstance(cfg[section].get(key), str):
                 raise ConfigError(f"{section}.{key} must be a string")
+    data_service = cfg["data_service"]
+    provider = data_service.get("weather_provider", "wttr")
+    if provider not in ("wttr", "qweather", "auto"):
+        raise ConfigError("data_service.weather_provider must be wttr, qweather or auto")
+    if provider in ("qweather", "auto"):
+        weather = data_service.get("qweather")
+        if not isinstance(weather, dict):
+            raise ConfigError("data_service.qweather must be an object")
+        api_host = weather.get("api_host")
+        if (not isinstance(api_host, str) or len(api_host) > 253 or not re.fullmatch(
+            r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+qweatherapi\.com", api_host, re.I
+        )):
+            raise ConfigError("data_service.qweather.api_host must be the assigned qweatherapi.com hostname")
+        for coord, limit in (("latitude", 90), ("longitude", 180)):
+            value = weather.get(coord)
+            if type(value) not in (int, float) or not -limit <= value <= limit:
+                raise ConfigError(f"data_service.qweather.{coord} must be a number between {-limit} and {limit}")
+        key_file = weather.get("api_key_file")
+        if not isinstance(key_file, str) or not key_file.strip():
+            raise ConfigError("data_service.qweather.api_key_file must be a nonempty path")
+        max_age = weather.get("max_age_sec")
+        if type(max_age) is not int or not 60 <= max_age <= 86400:
+            raise ConfigError("data_service.qweather.max_age_sec must be an integer between 60 and 86400")
     beam = cfg["whisper"].get("beam_size")
     if isinstance(beam, bool) or not isinstance(beam, int) or not 0 <= beam <= 128:
         raise ConfigError("whisper.beam_size must be an integer between 0 and 128")
+    # 短录音（语音打字/对话）和长录音（录音豆）各有自己的时长预算，短的必须不大于长的。
+    board_cfg = cfg["board"]
+    for key in ("short_max_seconds", "bean_max_seconds"):
+        value = board_cfg.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 600:
+            raise ConfigError(f"board.{key} must be an integer between 1 and 600 seconds")
+    if board_cfg["short_max_seconds"] > board_cfg["bean_max_seconds"]:
+        raise ConfigError("board.short_max_seconds must not exceed board.bean_max_seconds")
+    for key, low, high in (("record_segment_seconds", 1, 120),
+                           ("record_max_seconds", 1, 21600),
+                           ("record_silence_rms", 0, 1000)):
+        value = board_cfg.get(key, DEFAULT_CONFIG["board"][key])
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ConfigError(f"board.{key} must be an integer between {low} and {high}")
+    if board_cfg.get("record_segment_seconds", 60) > board_cfg.get("record_max_seconds", 21600):
+        raise ConfigError("board.record_segment_seconds must not exceed board.record_max_seconds")
+    if not isinstance(board_cfg.get("record_summary_enabled", True), bool):
+        raise ConfigError("board.record_summary_enabled must be a boolean")
 
     memory = cfg.get("memory", {})
     if not isinstance(memory.get("enabled"), bool):

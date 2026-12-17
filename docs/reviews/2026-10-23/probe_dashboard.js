@@ -97,8 +97,8 @@ function context(options = {}) {
     setInterval() {},
     setTimeout(cb, ms) { timers.set(++timerID, { cb, ms }); return timerID; },
     clearTimeout(id) { timers.delete(id); },
-    Float32Array, Int16Array, Uint8Array, DataView, TextDecoder, Date, Math, console,
-    window: { AudioContext, addEventListener: (name, cb) => { events[name] = cb; } },
+    Float32Array, Int16Array, Uint8Array, DataView, TextDecoder, Date, Math, console, AbortController,
+    window: { AudioContext, location: { hostname: "localhost", hash: "" }, addEventListener: (name, cb) => { events[name] = cb; } },
   };
   vm.runInNewContext(source, sandbox);
   return {

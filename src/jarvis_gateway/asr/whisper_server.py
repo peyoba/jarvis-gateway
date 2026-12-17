@@ -9,6 +9,7 @@ import json
 import urllib.request
 
 from jarvis_gateway.asr.base import BaseASR
+from jarvis_gateway.asr.recording import reliable_recording_text
 
 
 class WhisperServerASR(BaseASR):
@@ -30,6 +31,19 @@ class WhisperServerASR(BaseASR):
         self.endpoint = f"http://{host}:{port}/inference"
 
     def transcribe(self, wav_path: str) -> str | None:
+        data = self._request(wav_path, recording=False)
+        if data is None:
+            return None
+        try:
+            return (data.get("text") or "").strip()
+        except (AttributeError, TypeError):
+            return None
+
+    def transcribe_recording(self, wav_path: str) -> str | None:
+        data = self._request(wav_path, recording=True)
+        return reliable_recording_text(data, prompts=(self.prompt,))
+
+    def _request(self, wav_path: str, *, recording: bool) -> dict | None:
         boundary = "----JarvisBoundary7MA4YWxkTrZu0gW"
         try:
             with open(wav_path, "rb") as f:
@@ -41,11 +55,12 @@ class WhisperServerASR(BaseASR):
         fields = [
             ("language", self.language),
             ("temperature", "0.0"),
-            ("response_format", "json"),
-            ("no_timestamps", "true"),
+            ("response_format", "verbose_json" if recording else "json"),
+            ("no_timestamps", "false" if recording else "true"),
         ]
-        if self.prompt:
-            fields.append(("prompt", self.prompt))
+        # Omitting an empty prompt inherits the resident server's startup prompt.
+        if recording or self.prompt:
+            fields.append(("prompt", "" if recording else self.prompt))
         if self.beam_size and self.beam_size > 1:
             fields.append(("beam_size", str(self.beam_size)))
         chunks = []
@@ -70,7 +85,7 @@ class WhisperServerASR(BaseASR):
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            return (data.get("text") or "").strip()
+            return data if isinstance(data, dict) else None
         except Exception as e:
             print(f"[ASR Server] 请求失败 ({self.endpoint}): {type(e).__name__}", flush=True)
             return None

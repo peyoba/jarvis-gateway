@@ -18,6 +18,8 @@ from jarvis_gateway.audio.agc import apply_adaptive_gain
 MAX_AUDIO_SECONDS = 120
 MAX_PCM_BYTES = MAX_AUDIO_SECONDS * 16000 * 2
 MAX_WAV_BYTES = 8 * 1024 * 1024
+# 单次 POST 的理论上限（16 kHz/16-bit/单声道裸 PCM 塞满 8 MiB）；超过它必须分段上传。
+MAX_UPLOAD_AUDIO_SECONDS = MAX_WAV_BYTES // (16000 * 2)
 
 
 class AudioLimitError(ValueError):
@@ -40,9 +42,14 @@ def pcm_to_wav_bytes(
     return buf.getvalue()
 
 
-def wav_bytes_to_pcm16(data: bytes, sample_rate: int = 16000) -> bytes:
+def wav_bytes_to_pcm16(
+    data: bytes, sample_rate: int = 16000, max_seconds: int = MAX_AUDIO_SECONDS
+) -> bytes:
     """
     Decode a RIFF/WAVE byte string into mono 16-bit PCM at sample_rate.
+
+    ``max_seconds`` 由调用方传入：语音打字/对话用短录音上限，录音豆用长录音上限，
+    时长预算属于业务配置，不写死在本模块。
 
     Never assume a 44-byte header: `say` and other encoders emit LIST/fact chunks,
     so the data chunk can start at byte 4096 or later. Returns b"" on bad input.
@@ -63,11 +70,13 @@ def wav_bytes_to_pcm16(data: bytes, sample_rate: int = 16000) -> bytes:
                 return b""
             predicted_bytes = ((frames * sample_rate + rate - 1) // rate) * 2
             if (
-                frames > rate * MAX_AUDIO_SECONDS
-                or predicted_bytes > MAX_PCM_BYTES
+                frames > rate * max_seconds
+                or predicted_bytes > max_seconds * sample_rate * 2
                 or frames * channels * width > MAX_WAV_BYTES
             ):
-                raise AudioLimitError("decoded audio exceeds 120 seconds or resource limit")
+                raise AudioLimitError(
+                    f"decoded audio exceeds {max_seconds} seconds or resource limit"
+                )
             raw = wf.readframes(frames)
             if len(raw) != frames * channels * width:
                 return b""

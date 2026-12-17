@@ -206,6 +206,8 @@ def test_start_pins_config_in_gateway_child_environment(tmp_path, monkeypatch):
     spawned = []
     process = Mock()
     process.poll.return_value = None
+    # An isolated launch test must not inspect the user's live managed PID files.
+    monkeypatch.setitem(start.__globals__, "RUN_DIR", tmp_path / "run")
     monkeypatch.setitem(start.__globals__, "http_json", lambda *args: None)
     monkeypatch.setitem(start.__globals__, "port_alive", lambda *args: False)
     monkeypatch.setitem(start.__globals__, "wait_for_port", lambda *args: 0.01)

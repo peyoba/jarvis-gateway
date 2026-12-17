@@ -1,0 +1,52 @@
+{
+  "date": "2026-11-16",
+  "scope": "dedicated full-screen ESP32 Token page, not idle HUD",
+  "result": "passed",
+  "previous_acceptance_scope_correction": "2026-11-15 covered daily aggregate persistence and idle display only; dedicated page still requested obsolete port 8080",
+  "endpoint": {"port_before": 8080, "port_after": 18888, "route": "/token-stats?compact=1", "sample_bytes": 352, "client_limit_bytes": 2048},
+  "page_sample": {
+    "visible": true,
+    "value_hidden": false,
+    "http_status": 200,
+    "large_number_label": "188,459",
+    "subtitle_label": "18.8万 · 含缓存",
+    "normalized_label": "不含缓存 4.3万",
+    "metadata_label": "2026-11-16 · OpenToken",
+    "collector_label": "部分统计",
+    "source": "OpenToken",
+    "scope": "today_tools",
+    "basis": "with_cache",
+    "total_with_cache": 188459,
+    "total_without_cache": 43179,
+    "account_complete": false,
+    "tool_labels": [{"name": "hermes", "value": "18.8", "unit": "万"}],
+    "open_refresh_close_reopen_checked": true,
+    "page_kept_open": true,
+    "evidence": "real LVGL click callbacks and actual dedicated-page label text over serial, not idle page or a raster screenshot",
+    "panic_observed": false,
+    "numbers_are_samples_not_hardcoded": true
+  },
+  "tests": {
+    "token_page_actual_c": {"passed": 9},
+    "gateway": {"passed": 408, "skipped": 1},
+    "firmware_host": {"run": 186, "passed": 184, "skipped": 2},
+    "credentials_scan": {"source_files": 7, "passed": true},
+    "task_diff_check": "passed"
+  },
+  "firmware": {
+    "board": "ESP32-S31-Korvo-1",
+    "target": "esp32s31 --preview",
+    "idf": "v6.2.0",
+    "bytes": 3674112,
+    "sha256": "6469679c3c17c73a3b5fd4a07d95bb4f67fd86a2c5cdab45c6ffd1b0ebbc9e61",
+    "flash_offset": "0x20000",
+    "slot_size": 4194304,
+    "slot_free": 520192,
+    "flash_seconds": 197.1,
+    "hash_verified": true,
+    "partition_matches_original_full_flash": true,
+    "nvs_wifi_models_bootloader_table_otadata_efuses_flashed": false
+  },
+  "gateway": {"gateway_only_restart": true, "whisper_unchanged": true, "configuration_unchanged": true, "mode": "auto", "daily_cache_retained": true},
+  "remaining": ["partial cloud account coverage, not a complete bill or balance", "TF long recording/recovery/six-hour acceptance not performed", "earlier strict ASR accuracy issue not changed in this Token-page task"]
+}

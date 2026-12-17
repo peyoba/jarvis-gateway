@@ -11,8 +11,9 @@ from pathlib import Path
 # Add src/ to Python path if running uninstalled
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT_DIR / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+# An editable install may already list src after app/, where this same-named
+# script would shadow the package. Always put src first, not just if absent.
+sys.path[:] = [str(SRC_DIR)] + [entry for entry in sys.path if entry != str(SRC_DIR)]
 
 from jarvis_gateway.config import load_config
 from jarvis_gateway.server.server import UnifiedGatewayServer

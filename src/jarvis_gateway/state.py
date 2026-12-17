@@ -155,7 +155,17 @@ class GatewayState:
             mode = self._mode
             speak_typed = self._speak_typed
 
-        desc = (weather_snapshot.get("description") or "").strip()
+        if weather_snapshot.get("query_ok"):
+            weather = " ".join(filter(None, (
+                weather_snapshot.get("location"),
+                f"{weather_snapshot['temperature']}°C",
+                weather_snapshot.get("description"),
+                weather_snapshot.get("valid_clock"),
+            )))
+            weather_attributions = weather_snapshot.get("attributions", [])
+        else:
+            weather = "天气未更新" if weather_snapshot.get("status") == "stale" else "天气暂不可用"
+            weather_attributions = []
         data = {
             "gateway": {
                 "online": True,
@@ -180,7 +190,13 @@ class GatewayState:
                 "tokens_normalized_str": token_snapshot.get("total_normalized_str") or "--",
                 "tokens_normalized_total": token_snapshot.get("total_normalized", 0),
                 "tokens_basis": token_snapshot.get("basis") or "with_cache",
-                "weather": f"{weather_snapshot.get('location', '')} {weather_snapshot.get('temperature', '')}°C {desc}".strip(),
+                "tokens_date": token_snapshot.get("date") or "",
+                "tokens_source": token_snapshot.get("source") or "",
+                "tokens_scope": token_snapshot.get("scope") or "gateway_session",
+                "tokens_health": token_snapshot.get("health") or "local",
+                "tokens_cached": bool(token_snapshot.get("cached")),
+                "weather": weather,
+                "weather_attributions": weather_attributions,
             },
             "stats": stats,
             "recent": recent,

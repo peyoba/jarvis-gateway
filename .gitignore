@@ -1,5 +1,7 @@
 # Local configuration with secrets
 config.json
+recording-settings.json
+.recording-settings-*
 *.local.json
 
 # Runtime logs and PIDs

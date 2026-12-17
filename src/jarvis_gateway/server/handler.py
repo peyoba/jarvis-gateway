@@ -17,7 +17,7 @@ import threading
 import time
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 from urllib.parse import parse_qs, urlparse
 
 from jarvis_gateway import __version__
@@ -30,14 +30,18 @@ from jarvis_gateway.actions.system import (
 )
 from jarvis_gateway.asr.manager import is_hallucination
 from jarvis_gateway.audio.converter import (
-    MAX_PCM_BYTES,
     AudioLimitError,
     temporary_wav_file,
     wav_bytes_to_pcm16,
 )
 from jarvis_gateway.llm.client import LLMUsage
+from jarvis_gateway.services.directory_picker import DirectoryBrowseError, browse_directory
 from jarvis_gateway.services.firmware import BIN_URL as FIRMWARE_URL
-from jarvis_gateway.services.screen_push import idle_payload, wants_chart
+from jarvis_gateway.services.record_settings import SettingsError
+from jarvis_gateway.services.record_stream import RecordError
+from jarvis_gateway.services.screen_push import idle_payload, token_page_payload, wants_chart
+from jarvis_gateway.services.voice_notes import BEAN_MIN_SECONDS
+from jarvis_gateway.services.weather_service import WeatherSettingsError
 
 if TYPE_CHECKING:
     from jarvis_gateway.server.server import UnifiedGatewayServer
@@ -111,8 +115,8 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _check_auth(self) -> bool:
-        """Verify auth token if configured in gateway."""
+    def _auth_valid(self) -> bool:
+        """Verify auth without sending a response, for optional authenticated views."""
         token = str(self.gateway_server.auth_token or "")
         if not token:
             return True
@@ -125,9 +129,11 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
         elif custom_header:
             provided = custom_header.strip()
 
-        if provided and hmac.compare_digest(provided.encode("utf-8"), token.encode("utf-8")):
-            return True
+        return bool(provided and hmac.compare_digest(provided.encode("utf-8"), token.encode("utf-8")))
 
+    def _check_auth(self) -> bool:
+        if self._auth_valid():
+            return True
         self._reject(401, "Unauthorized: invalid or missing auth token")
         return False
 
@@ -160,6 +166,48 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
             )
         except ValueError:
             return False
+
+    def _is_local_console(self) -> bool:
+        # Check the actual TCP peer as well as Host. Never trust forwarded headers.
+        return (self.client_address[0] in ("127.0.0.1", "::1")
+                and len(self.headers.get_all("Host", [])) == 1
+                and self._client_host() in ("127.0.0.1", "localhost", "::1"))
+
+    def _weather_settings_allowed(self, *, write: bool = False) -> bool:
+        if not self._is_local_console():
+            self._reject(403, "天气设置只能从 Mac 本机控制台打开。")
+            return False
+        if write and not self.headers.get("Origin"):
+            self._reject(403, "请从控制台提交天气设置。")
+            return False
+        return self._mutation_allowed()
+
+    def _handle_directory_picker(self, query: str):
+        if not self._is_local_console():
+            self._reject(403, "只能从网关所在 Mac 的本机地址浏览文件夹。")
+            return
+        if not self._mutation_allowed():
+            return
+        try:
+            if re.search(r"%(?![0-9A-Fa-f]{2})", query):
+                raise ValueError
+            params = parse_qs(query, strict_parsing=True, keep_blank_values=True, errors="strict", max_num_fields=1)
+            if params.keys() - {"path"}:
+                raise ValueError
+        except ValueError:
+            self._reject(400, "无效的目录浏览参数。")
+            return
+        settings = self.gateway_server.recording_settings
+        with settings.lock:
+            shortcuts = [(label, settings.data[key]) for key, label in (
+                ("recordings_dir", "已配置：音频"), ("transcripts_dir", "已配置：逐字稿"), ("minutes_dir", "已配置：纪要"),
+            )]
+        try:
+            result = browse_directory(params.get("path", [""])[0], shortcuts)
+        except DirectoryBrowseError as exc:
+            self._reject(exc.status, str(exc))
+            return
+        self._send_json(result)
 
     def _send_json(self, data: dict, status: int = 200, extra_headers: dict | None = None):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -227,6 +275,71 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
             self._send_html(html)
             return
 
+        if path in ("/settings", "/settings/"):
+            self._send_html(server.render_settings())
+            return
+
+        if path == "/recording-settings":
+            if not self._mutation_allowed():
+                return
+            if parsed.query:
+                self._send_json({"error": "此接口不接受查询参数"}, status=400)
+                return
+            self._send_json(server.recording_settings.snapshot())
+            return
+
+        if path == "/recording-directories":
+            self._handle_directory_picker(parsed.query)
+            return
+
+        if path == "/recordings":
+            # The dashboard contains private transcripts: use the /record policy.
+            if not self._mutation_allowed():
+                return
+            try:
+                if re.search(r"%(?![0-9A-Fa-f]{2})", parsed.query):
+                    raise RecordError(400, "malformed query encoding")
+                try:
+                    params = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True,
+                                      encoding="utf-8", errors="strict", max_num_fields=8)
+                except (ValueError, UnicodeError):
+                    raise RecordError(400, "malformed query parameters") from None
+                if params.keys() - {"session", "limit", "offset"}:
+                    raise RecordError(400, "unknown query parameter")
+                if any(len(values) != 1 for values in params.values()):
+                    raise RecordError(400, "duplicate query parameter")
+                if "session" in params:
+                    if params.keys() - {"session"}:
+                        raise RecordError(400, "session detail does not accept pagination")
+                    result = server.record_stream.recording_detail(params["session"][0], server.notes.dir)
+                else:
+                    pagination = {}
+                    for key, default in (("limit", "20"), ("offset", "0")):
+                        value = params.get(key, [default])[0]
+                        if not re.fullmatch(r"[0-9]+", value):
+                            raise RecordError(400, key + " must be a nonnegative integer")
+                        try:
+                            pagination[key] = int(value)
+                        except ValueError:
+                            raise RecordError(400, "invalid " + key) from None
+                    result = server.record_stream.list_recordings(**pagination)
+                self._send_json(result)
+            except RecordError as exc:
+                self._send_json(exc.as_dict(), status=exc.status)
+            return
+
+        if path == "/record":
+            # Audio paths, markers and transcripts are private, like mutation routes.
+            if not self._mutation_allowed():
+                return
+            try:
+                if len(qs.get("session", [])) != 1:
+                    raise RecordError(400, "one session parameter is required")
+                self._send_record_json(server.record_stream.status(qs["session"][0]), qs)
+            except RecordError as exc:
+                self._send_json(exc.as_dict(), status=exc.status)
+            return
+
         # 开发板地址联动：只读快照，写入走 POST /board
         if path == "/board":
             if not self._check_auth():
@@ -261,13 +374,19 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
             self._send_json(payload)
             return
 
-        # 长期记忆：summary=1 只给计数（控制台轮询），完整快照含对话与事实需鉴权。
+        # Public counters are allowlisted; the console's text preview requires auth.
         if path == "/memory":
             summary_only = qs.get("summary") == ["1"]
-            if not summary_only and not self._check_auth():
+            preview = summary_only and qs.get("preview") == ["1"]
+            if (preview or not summary_only) and not self._check_auth():
                 return
             if summary_only:
-                self._send_json({"summary": server.memory.summary()})
+                summary = server.memory.summary()
+                fields = ("enabled", "facts", "turns_total", "turns_pending", "consolidations", "last_consolidation")
+                # Older dashboards already send the stored token to the summary route.
+                if preview or (server.auth_token and self._auth_valid()):
+                    fields += ("recent_facts",)
+                self._send_json({"summary": {name: summary[name] for name in fields}})
             else:
                 self._send_json(server.memory.snapshot())
             return
@@ -329,7 +448,7 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
                         "auto": f"短按(<{server.polish_threshold:g}s)极速原字打字，长按(>={server.polish_threshold:g}s)AI智能润色",
                         "raw": "强制极速原字直出输入",
                         "polish": "强制AI提炼润色后输入",
-                        "dialog": "Jarvis常规智能对话与电脑控制",
+                        "dialog": "Aistone常规智能对话与电脑控制",
                     },
                 })
             return
@@ -348,6 +467,7 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
                 server.token_service.get_snapshot(),
                 server.weather_service.get_snapshot(),
                 state.turns,
+                weather_detail=qs.get("weather") == ["2"],
             ))
             return
 
@@ -398,12 +518,22 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "deprecated", "use": "/api/v1/deepseek-balance"}, status=410)
             return
 
+        if path == "/weather-settings":
+            if not self._weather_settings_allowed():
+                return
+            if parsed.query:
+                self._reject(400, "此接口不接受查询参数。")
+                return
+            self._send_json(server.weather_service.settings())
+            return
+
         if path in ("/weather", "/api/v1/weather"):
             self._send_json(server.weather_service.get_snapshot())
             return
 
         if path in ("/token-stats", "/api/v1/token-stats"):
-            self._send_json(server.token_service.get_snapshot())
+            snapshot = server.token_service.get_snapshot()
+            self._send_json(token_page_payload(snapshot) if qs.get("compact") == ["1"] else snapshot)
             return
 
         if path in ("/device-status", "/api/v1/device-status"):
@@ -597,11 +727,199 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
             return
         self._send_json({"current_mode": self.gateway_server.state.mode, "mode": self.gateway_server.state.mode})
 
+    def _send_record_json(self, data: dict, qs) -> None:
+        """Bounded device ACKs; normal queries keep full file/marker evidence."""
+        compact = (qs.get("compact", [""])[0] or "").lower() in ("1", "true", "yes")
+        if compact:
+            keys = ("session", "status", "state", "expected_seq", "seconds", "max_seconds",
+                    "segment_seconds", "processing_state", "transcript_file", "note_file", "error")
+            result = {key: data.get(key) for key in keys}
+            result["file_count"] = len(data.get("files", []))
+            result["marker_count"] = len(data.get("markers", []))
+            data = result
+        self._send_json(data)
+
+    def _handle_record_post(self, qs):
+        """Durable upload ACKs and background final jobs; no dialog turn slot."""
+        store = self.gateway_server.record_stream
+        try:
+            for key in ("session", "seq", "open", "final", "mark", "retry", "compact"):
+                if len(qs.get(key, [])) > 1:
+                    raise RecordError(400, "duplicate query parameter")
+            session = qs.get("session", [""])[0]
+            flags = {key: (qs.get(key, [""])[0] or "").lower() in ("1", "true", "yes")
+                     for key in ("open", "final", "mark", "retry")}
+            # retry=1 may accompany final=1, but mark JSON is never interpreted as PCM.
+            actions = int(flags["open"]) + int(flags["mark"]) + int(flags["final"] or flags["retry"]) + int("seq" in qs)
+            if actions > 1:
+                raise RecordError(400, "send one of open, seq, mark or final/retry")
+            length = self._record_content_length()
+            if flags["mark"]:
+                if not 0 < length <= 4096:
+                    raise RecordError(413 if length > 4096 else 400, "marker requires a small JSON body")
+                ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].lower().strip()
+                if ctype and ctype != "application/json":
+                    raise RecordError(415, "marker requires application/json")
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise RecordError(400, "incomplete marker body")
+                try:
+                    marker = json.loads(raw.decode("utf-8"))
+                except (ValueError, UnicodeDecodeError):
+                    raise RecordError(400, "invalid marker JSON") from None
+                if not isinstance(marker, dict):
+                    raise RecordError(400, "marker JSON must be an object")
+                self._send_record_json(store.mark(session, marker.get("at_ms"), marker.get("label", "")), qs)
+                return
+            if flags["open"] or flags["final"] or flags["retry"]:
+                if length:
+                    raise RecordError(400, "open/final/retry must have an empty body")
+                if flags["open"]:
+                    self._send_record_json(store.begin(session), qs)
+                    return
+                result = store.finish(session) if flags["final"] else store.status(session)
+                if flags["retry"]:
+                    result = store.retry(session)
+                if result["processing_state"] in ("queued", "transcribing", "summarizing"):
+                    self.gateway_server.record_worker.enqueue(session)
+                self._send_record_json(result, qs)
+                return
+            seq_text = qs.get("seq", [""])[0]
+            if not re.fullmatch(r"[0-9]{1,12}", seq_text):
+                raise RecordError(400, "seq must be a nonnegative integer")
+            self._record_pcm_format()
+            pcm = self._read_audio_body()
+            if pcm is None:
+                return
+            if pcm[:4] in (b"RIFF", b"OggS", b"fLaC", b"\x1aE\xdf\xa3") or pcm[:3] == b"ID3":
+                raise RecordError(415, "send raw PCM16kHz/mono/int16le, not an audio container")
+            self._send_record_json(store.append(session, int(seq_text), pcm), qs)
+        except RecordError as exc:
+            self._send_json(exc.as_dict(), status=exc.status)
+
+    def _handle_weather_settings_post(self, query: str):
+        if not self._weather_settings_allowed(write=True):
+            return
+        try:
+            if query:
+                raise WeatherSettingsError(400, "此接口不接受查询参数。")
+            lengths = self.headers.get_all("Content-Length", [])
+            if (self.headers.get_all("Transfer-Encoding") or len(lengths) != 1
+                    or not re.fullmatch(r"[0-9]{1,7}", lengths[0])):
+                raise WeatherSettingsError(400, "无效的请求长度。")
+            length = int(lengths[0])
+            if not 0 < length <= 1024:
+                raise WeatherSettingsError(413 if length > 1024 else 400, "设置请求最多 1024 字节。")
+            if self.headers.get_content_type() != "application/json":
+                raise WeatherSettingsError(415, "请使用 application/json。")
+            raw = self.rfile.read(length)
+            try:
+                body = json.loads(raw.decode("utf-8")) if len(raw) == length else None
+            except (ValueError, UnicodeError, RecursionError):
+                body = None
+            if not isinstance(body, dict) or body.keys() != {"api_key"}:
+                raise WeatherSettingsError(400, "请只提交 API Key。")
+            self._send_json(self.gateway_server.weather_service.save_qweather_key(body["api_key"]))
+        except WeatherSettingsError as exc:
+            self.close_connection = True
+            self._reject(exc.status, str(exc))
+
+    def _handle_recording_settings_post(self, query):
+        try:
+            if query:
+                raise SettingsError("此接口不接受查询参数")
+            length = self._record_content_length()
+            if not 0 < length <= 32768:
+                self.close_connection = True
+                self._send_json({"error": "设置请求需为 1–32768 字节的 JSON"}, status=413 if length > 32768 else 400)
+                return
+            media = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if media != "application/json":
+                self.close_connection = True
+                self._send_json({"error": "请使用 application/json"}, status=415)
+                return
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise SettingsError("请求正文不完整")
+            try:
+                patch = json.loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeError):
+                raise SettingsError("无效的 JSON 设置") from None
+            result = self.gateway_server.save_recording_settings(patch)
+            if result is None:
+                self._send_json({"error": "后台正在转写或整理，请完成后再保存设置"}, status=409)
+            else:
+                self._send_json(result)
+        except SettingsError as exc:
+            self._send_json({"error": str(exc)}, status=400)
+        except RecordError as exc:
+            self.close_connection = True
+            self._send_json(exc.as_dict(), status=exc.status)
+
+    def _record_content_length(self) -> int:
+        if self.headers.get("Transfer-Encoding"):
+            raise RecordError(400, "Transfer-Encoding is not supported")
+        lengths = self.headers.get_all("Content-Length", [])
+        if not lengths:
+            return 0
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]+", lengths[0]):
+            raise RecordError(400, "invalid Content-Length")
+        length = int(lengths[0])
+        if length > self.max_body_bytes:
+            raise RecordError(413, "audio too large (max %d bytes)" % self.max_body_bytes)
+        return length
+
+    def _record_pcm_format(self) -> None:
+        ctype = (self.headers.get("Content-Type") or "application/octet-stream").lower()
+        media, *parameters = ctype.split(";")
+        if media.strip() not in ("application/octet-stream", "audio/pcm", "audio/raw"):
+            raise RecordError(415, "expected raw PCM16kHz/mono/int16le")
+        allowed = {"rate": {"16000"}, "sample_rate": {"16000"}, "channels": {"1", "mono"},
+                   "bits": {"16"}, "format": {"s16le", "pcm_s16le", "int16le"},
+                   "endianness": {"little", "le"}}
+        for parameter in parameters:
+            key, _, value = parameter.strip().partition("=")
+            if key in allowed and value.strip().strip('"') not in allowed[key]:
+                raise RecordError(415, "expected raw PCM16kHz/mono/int16le")
+
+    def _content_length(self) -> int:
+        lengths = self.headers.get_all("Content-Length", [])
+        try:
+            return int(lengths[0]) if len(lengths) == 1 else 0
+        except ValueError:
+            return 0
+
+    def _drain_body(self, cap: int) -> None:
+        """读掉并丢弃一个小请求体：keep-alive 里留下未读数据会污染下一个请求。"""
+        length = self._content_length()
+        if 0 < length <= cap:
+            self.rfile.read(length)
+
+    def _read_audio_body(self) -> Optional[bytes]:
+        length = self._content_length()
+        if length <= 0:
+            self._reject(411, "Content-Length required")
+            return None
+        if length > self.max_body_bytes:
+            self._reject(413, "audio too large (max %d bytes)" % self.max_body_bytes)
+            return None
+        data = self.rfile.read(length)
+        if len(data) != length:
+            self._reject(400, "audio too short or incomplete")
+            return None
+        return data
+
     def _do_post(self):
         parsed = urlparse(self.path)
         path = parsed.path
         qs = parse_qs(parsed.query)
+        if path == "/weather-settings":
+            self._handle_weather_settings_post(parsed.query)
+            return
         if not self._mutation_allowed():
+            return
+        if path == "/recording-settings":
+            self._handle_recording_settings_post(parsed.query)
             return
         if path == "/mode":
             self._handle_mode_post(qs)
@@ -618,6 +936,9 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
             return
         if path == "/memory":
             self._handle_memory_post()
+            return
+        if path == "/record":
+            self._handle_record_post(qs)
             return
         if path not in ("/chat", "/type"):
             self._send_json({"error": "endpoint not found"}, status=404)
@@ -636,6 +957,14 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
 
     def _audio_post(self, qs):
         t_req = time.monotonic()
+        # 短录音（语音打字/对话）和长录音（录音豆 ?note=1）共用这条链路，但时长预算分开：
+        # 长的只用于存档+纪要，短的够一句话就行，两边不互相借额度。
+        is_bean = (qs.get("note", [""])[0] or "").lower() in ("1", "true", "yes")
+        limit_sec = (
+            self.gateway_server.bean_max_seconds
+            if is_bean
+            else self.gateway_server.short_max_seconds
+        )
         if self.headers.get("Transfer-Encoding"):
             self._reject(400, "Transfer-Encoding is not supported")
             return
@@ -659,15 +988,18 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
             return
         if audio_data[:4] == b"RIFF":
             try:
-                audio_data = wav_bytes_to_pcm16(audio_data)
+                audio_data = wav_bytes_to_pcm16(audio_data, max_seconds=limit_sec)
             except AudioLimitError as exc:
                 self._reject(413, str(exc))
                 return
             if not audio_data:
                 self._reject(400, "unsupported WAV format; expected 16-bit PCM")
                 return
-        if len(audio_data) > MAX_PCM_BYTES:
-            self._reject(413, "decoded audio exceeds 120 seconds")
+        if len(audio_data) > limit_sec * 32000:
+            if is_bean:
+                self._reject(413, f"recording exceeds {limit_sec} seconds (bean limit)")
+            else:
+                self._reject(413, f"decoded audio exceeds {limit_sec} seconds (short recording limit)")
             return
         if len(audio_data) % 2:
             self._reject(400, "16-bit PCM requires complete samples")
@@ -679,23 +1011,63 @@ class JarvisHTTPHandler(BaseHTTPRequestHandler):
         mode = req_mode.lower() if req_mode else server.state.mode
         if mode not in ("auto", "raw", "polish", "dialog"):
             mode = server.state.mode
-        with temporary_wav_file(audio_data, apply_gain=True) as in_wav:
-            heard, _, provider = server.asr_manager.transcribe(in_wav)
+        clip = None
+        if is_bean:
+            if audio_sec < BEAN_MIN_SECONDS:
+                # Validate accidental short beans before ASR or creating an archive.
+                self._send_turn("", "录音太短，请按住说满一段再松开。", "", mode,
+                                "miss", "too_short", True, t_req)
+                return
+            clip = server.notes.save_clip(audio_data, audio_sec)
+            if clip is None:
+                self._send_turn("", "录音音频未能保存，请检查录音目录后重试。", "", mode,
+                                "error", "audio_archive_failed", True, t_req)
+                return
+            try:
+                if server.notes.bean_recorded(clip):
+                    self._send_turn("", "这条已经记过了。", "", mode, "ok", "", True, t_req)
+                    return
+            except OSError:
+                self._send_turn("", "录音已保留，但笔记无法读取，请检查笔记目录。", "", mode,
+                                "error", "note_write_failed", True, t_req)
+                return
+        try:
+            with temporary_wav_file(audio_data, apply_gain=True) as in_wav:
+                heard, _, provider = server.asr_manager.transcribe(in_wav)
+        except Exception:
+            if not is_bean:
+                raise
+            self._send_turn("", "录音已保留，语音识别服务暂时不可用，请稍后重试。", "", mode,
+                            "error", "asr_failed", True, t_req)
+            return
         if provider == "none":
-            self._send_turn("", "语音识别服务暂时不可用，请稍后重试。", "", mode,
-                            "error", "asr_unavailable", True, t_req)
+            reply = "语音识别服务暂时不可用，请稍后重试。"
+            if is_bean:
+                reply = "录音已保留，" + reply
+            self._send_turn("", reply, "", mode, "error", "asr_unavailable", True, t_req)
             return
         if is_hallucination(heard, audio_sec):
-            self._send_turn("...", "我没有听清，请按住按键再试一次。", "", mode,
-                            "miss", "not_recognized", True, t_req)
+            reply = "我没有听清，请按住按键再试一次。"
+            if is_bean:
+                reply = "录音已保留，" + reply
+            self._send_turn("...", reply, "", mode, "miss", "not_recognized", True, t_req)
             return
-        # 录音豆：板子长按录的一整段，只存档，不打字、不回答。
-        if (qs.get("note", [""])[0] or "").lower() in ("1", "true", "yes"):
-            reply = server.notes.capture_bean(heard, audio_sec)
+        if is_bean:
+            try:
+                digest = server.bean_digest(heard)
+            except Exception:
+                digest = []
+            try:
+                reply = server.notes.capture_bean(heard, audio_sec, digest=digest, clip=clip,
+                                                  raise_on_error=True)
+            except OSError:
+                self._send_turn(heard, "录音已保留，但录音豆笔记没写进去，请检查笔记目录。", "", mode,
+                                "error", "note_write_failed", True, t_req)
+                return
             if reply:
                 self._send_turn(heard, reply, "", mode, "ok", "", True, t_req)
             else:
-                self._send_turn(heard, "我没有听清，请按住按键再试一次。", "", mode,
+                self._send_turn(heard, "录音已保留，但没有识别出可靠文字，请稍后重试。", "", mode,
                                 "miss", "not_recognized", True, t_req)
             return
         self._process_turn(heard, mode, audio_sec, t_req)

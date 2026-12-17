@@ -18,13 +18,20 @@ from jarvis_gateway import __version__, ip_sync
 from jarvis_gateway.asr.manager import ASRManager
 from jarvis_gateway.asr.whisper_cli import WhisperCliASR
 from jarvis_gateway.asr.whisper_server import WhisperServerASR
+from jarvis_gateway.audio.converter import MAX_UPLOAD_AUDIO_SECONDS
 from jarvis_gateway.config import validate_config
 from jarvis_gateway.llm.client import LLMClientManager
 from jarvis_gateway.memory import Memory
 from jarvis_gateway.server.board import BoardLink
 from jarvis_gateway.server.handler import JarvisHTTPHandler
 from jarvis_gateway.server.service import ServiceControl
+from jarvis_gateway.services.bean_digest import bean_digest
 from jarvis_gateway.services.firmware import FirmwareStore
+from jarvis_gateway.services.record_hermes import HermesMinutes
+from jarvis_gateway.services.record_providers import MinutesAPI, RecordingAPIASR
+from jarvis_gateway.services.record_settings import RecordingSettings
+from jarvis_gateway.services.record_stream import RecordStream
+from jarvis_gateway.services.record_worker import RecordWorker
 from jarvis_gateway.services.screen_push import ScreenPush
 from jarvis_gateway.services.token_service import TokenService
 from jarvis_gateway.services.voice_notes import VoiceNotes
@@ -184,10 +191,17 @@ class UnifiedGatewayServer:
 
         # Background Services
         ds_cfg = config.get("data_service", {})
-        self.token_service = TokenService(opentoken_bin=ds_cfg.get("opentoken_bin"))
+        self.token_service = TokenService(
+            opentoken_bin=ds_cfg.get("opentoken_bin"),
+            # Production passes its root explicitly. A rootless server/test must
+            # not read or write the user's real runtime token cache.
+            cache_path=self.run_dir / "token-usage-today.json" if project_root else None,
+        )
         self.weather_service = WeatherService(
             city=ds_cfg.get("weather_city", "Beijing"),
             city_label=ds_cfg.get("weather_label", "北京"),
+            provider=ds_cfg.get("weather_provider", "wttr"),
+            qweather=ds_cfg.get("qweather"),
         )
 
         # 开发板专用：屏上推图、OTA 固件下发、语音速记与录音豆
@@ -197,7 +211,30 @@ class UnifiedGatewayServer:
             os.environ.get("JARVIS_FIRMWARE_BIN") or board_cfg.get("firmware_bin", "")
         )
         self.notes = VoiceNotes(
-            os.environ.get("JARVIS_NOTES_DIR") or board_cfg.get("notes_dir") or "~/.jarvis/notes"
+            os.environ.get("JARVIS_NOTES_DIR") or board_cfg.get("notes_dir") or "~/.jarvis/notes",
+            os.environ.get("JARVIS_RECORDINGS_DIR") or board_cfg.get("recordings_dir") or "",
+        )
+        self.recording_settings = RecordingSettings(config, self.notes, project_root)
+        # Durable uploads resume in-place; finalized checkpoints are consumed off-turn.
+        self.record_stream = RecordStream(
+            self.notes.recordings_dir,
+            segment_seconds=board_cfg.get("record_segment_seconds", 60),
+            max_seconds=board_cfg.get("record_max_seconds", 21600),
+        )
+        self.record_stream.configure_paths(self.recording_settings.data["recordings_dir"], self.recording_settings.history)
+        self.record_stream.recover()
+        self.record_worker = RecordWorker(
+            self.record_stream, self.notes, self.asr_manager, self.llm_manager.complete_text,
+            summary_enabled=board_cfg.get("record_summary_enabled", True),
+            silence_rms=board_cfg.get("record_silence_rms", 40),
+        )
+        self._apply_recording_settings()
+
+        # 长短录音分流：短上限只给语音打字/对话，长上限只给录音豆（?note=1）。
+        # 录音豆再长也受单次 POST 8 MiB 约束（约 262 秒）；全天录音走 /record 流式会话。
+        self.short_max_seconds = int(board_cfg.get("short_max_seconds") or 60)
+        self.bean_max_seconds = min(
+            int(board_cfg.get("bean_max_seconds") or 120), MAX_UPLOAD_AUDIO_SECONDS
         )
 
         # Servers
@@ -208,12 +245,55 @@ class UnifiedGatewayServer:
         self._stop_lock = threading.Lock()
         self._stopping = threading.Event()
 
+    def _apply_recording_settings(self):
+        settings = self.recording_settings.data
+        self.record_stream.configure_paths(settings["recordings_dir"], self.recording_settings.history)
+        worker = self.record_worker
+        worker.complete = (HermesMinutes(settings["hermes"], stop_event=worker._stop)
+                           if settings["summary_mode"] == "hermes" else MinutesAPI(settings["summary_api"]))
+        worker.asr = (self.asr_manager if settings["asr_mode"] == "whisper" else
+                      RecordingAPIASR(settings["asr_api"], settings["asr_language"]))
+        wh_cfg = getattr(self, "config", {}).get("whisper", {})
+        language = settings["asr_language"] or "auto"
+        if settings["asr_mode"] == "whisper" and language != (wh_cfg.get("language", "zh") or "auto"):
+            worker.asr = ASRManager(
+                server_asr=WhisperServerASR(port=self.whisper_port, host="127.0.0.1", language=language,
+                    prompt=wh_cfg.get("prompt", ""), beam_size=int(wh_cfg.get("beam_size", 0))),
+                cli_fallback_asr=WhisperCliASR(cli_bin=wh_cfg.get("cli_bin", ""),
+                    model_path=wh_cfg.get("model", ""), language=language, prompt=wh_cfg.get("prompt", ""),
+                    beam_size=int(wh_cfg.get("beam_size", 2))),
+            )
+        worker.summary_enabled = settings["summary_enabled"]
+        worker.transcription_enabled = settings["transcription_enabled"]
+        worker.transcripts_dir = Path(settings["transcripts_dir"])
+        worker.minutes_dir = Path(settings["minutes_dir"])
+
+    def save_recording_settings(self, patch):
+        # A job cannot change providers/destinations midway; uploads keep their own paths.
+        with self.recording_settings.lock:
+            if not self.record_worker.processing_lock.acquire(blocking=False):
+                return None
+            try:
+                data, history = self.recording_settings.prepare(patch)
+                self.recording_settings.commit(data, history)
+                self._apply_recording_settings()
+                return self.recording_settings.snapshot()
+            finally:
+                self.record_worker.processing_lock.release()
+
     def _memory_complete(self, messages):
         """记忆整理用的旁路补全：独立于对话超时预算，失败只返回空串。"""
         try:
             return self.llm_manager.complete_text(messages, max_tokens=700, temperature=0.2)
         except Exception:
             return ""
+
+    def bean_digest(self, text):
+        """录音豆的本地纪要：失败或太短只返回空列表，不影响存货回执。"""
+        try:
+            return bean_digest(text, self.llm_manager.complete_text)
+        except Exception:
+            return []
 
     def is_whisper_online(self, timeout: float = 0.25) -> bool:
         try:
@@ -236,6 +316,10 @@ class UnifiedGatewayServer:
 
         return "<h1>Jarvis Gateway Online</h1><p>Dashboard HTML not found.</p>"
 
+    def render_settings(self) -> str:
+        page = Path(__file__).parent.parent / "web" / "settings.html"
+        return page.read_text(encoding="utf-8")
+
     def create_handler_class(self):
         """Create handler class with bound server instance reference."""
         server_instance = self
@@ -248,6 +332,7 @@ class UnifiedGatewayServer:
     def start_services(self):
         self.token_service.start()
         self.weather_service.start()
+        self.record_worker.start()
 
     def stop_services(self):
         self._stopping.set()
@@ -261,6 +346,7 @@ class UnifiedGatewayServer:
                     httpd.server_close()
             if self._legacy_thread and self._legacy_thread.ident != threading.get_ident():
                 self._legacy_thread.join(timeout=2)
+            self.record_worker.stop()
             self.token_service.stop()
             self.weather_service.stop()
         finally:

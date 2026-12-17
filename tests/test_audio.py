@@ -51,6 +51,13 @@ def test_wav_low_rate_amplification_is_rejected():
         wav_bytes_to_pcm16(wav_bytes)
 
 
+def test_wav_decode_honours_the_caller_audio_budget():
+    wav = pcm_to_wav_bytes(bytes(32000 * 3))  # 3 秒
+    assert len(wav_bytes_to_pcm16(wav, max_seconds=5)) == 96000
+    with pytest.raises(AudioLimitError, match="exceeds 2 seconds"):
+        wav_bytes_to_pcm16(wav, max_seconds=2)
+
+
 def test_temporary_wav_file_treats_riff_prefixed_samples_as_pcm():
     # 解码后的样本也可能恰好以 RIFF 开头，不能再次猜测为容器。
     samples = pcm_to_wav_bytes(bytes(128), sample_rate=1)
